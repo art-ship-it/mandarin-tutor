@@ -192,6 +192,24 @@ final class LearningRepository: ObservableObject {
         return item
     }
 
+    func setVocabularyStatus(
+        itemID: UUID,
+        accountID: UUID,
+        status: VocabularyStatus,
+        now: Date = Date()
+    ) throws {
+        guard let account = try findAccount(accountID),
+              let item = try findVocabulary(itemID, account: account) else {
+            throw LearningError.vocabularyNotFound
+        }
+        item.status = status.rawValue
+        if status != .mastered {
+            item.correctStreak = 0
+            item.nextReviewAt = now
+        }
+        try save()
+    }
+
     func reviewVocabulary(
         itemID: UUID,
         accountID: UUID,
@@ -498,15 +516,16 @@ final class LearningRepository: ObservableObject {
         }
         let masteredWords = try vocabulary(for: accountID, status: .mastered).prefix(8)
         let dueWords = try dueVocabulary(for: accountID).prefix(8)
+        let vocabularyCountLabel = masteredCount == 1 ? "item" : "items"
 
         var contextLines = [
             "Learner level: \(account.learningLevel).",
             "Preferred explanation language: \(account.preferredLanguage).",
             "Teaching approach: \(account.teachingMode).",
-            "Structured progress: \(masteredCount) vocabulary items mastered after repeated spaced reviews; \(difficultCount) marked difficult; \(dueCount) reviews currently due; \(writingPracticeCount) character writing practices saved without automated scoring."
+            "Structured progress: \(masteredCount) vocabulary \(vocabularyCountLabel) currently marked known; \(difficultCount) marked difficult; \(dueCount) reviews currently due; \(writingPracticeCount) character writing practices saved without automated scoring."
         ]
         if !masteredWords.isEmpty {
-            contextLines.append("Recently mastered vocabulary: \(masteredWords.map { memorySummary(for: $0) }.joined(separator: "; ")).")
+            contextLines.append("Vocabulary currently marked as known: \(masteredWords.map { memorySummary(for: $0) }.joined(separator: "; ")).")
         }
         if !dueWords.isEmpty {
             contextLines.append("Vocabulary requiring review: \(dueWords.map { memorySummary(for: $0) }.joined(separator: "; ")).")

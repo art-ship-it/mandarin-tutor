@@ -183,9 +183,24 @@ struct VocabularyLibraryView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Edit \(item.simplified)")
-                Text(item.status.capitalized)
+                Menu {
+                    Button("Mark as known", systemImage: "checkmark.circle") {
+                        setStatus(for: item, to: .mastered)
+                    }
+                    Button("Needs revision", systemImage: "arrow.counterclockwise") {
+                        setStatus(for: item, to: .difficult)
+                    }
+                } label: {
+                    Label(
+                        item.status.capitalized,
+                        systemImage: item.status == VocabularyStatus.mastered.rawValue
+                            ? "checkmark.circle.fill"
+                            : "circle.dashed"
+                    )
                     .font(TutorType.caption)
                     .foregroundStyle(TutorPalette.mutedInk)
+                }
+                .accessibilityLabel("Set learning status for \(item.simplified)")
             }
             Text(item.meaning)
                 .font(TutorType.body)
@@ -224,6 +239,15 @@ struct VocabularyLibraryView: View {
         do {
             reviewItems = try learning.dueVocabulary(for: accountID)
             isReviewing = !reviewItems.isEmpty
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func setStatus(for item: VocabularyItem, to status: VocabularyStatus) {
+        do {
+            try learning.setVocabularyStatus(itemID: item.id, accountID: accountID, status: status)
+            errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -526,10 +550,10 @@ struct HomeworkListView: View {
                     Toggle("Set a homework deadline", isOn: $hasHomeworkDeadline)
                     if hasHomeworkDeadline {
                         DatePicker(
-                            "Due date",
+                            "Due date and time",
                             selection: $homeworkDeadline,
                             in: Date()...,
-                            displayedComponents: .date
+                            displayedComponents: [.date, .hourAndMinute]
                         )
                         Text("Due reminders follow this learner’s notification settings.")
                             .font(TutorType.caption)
@@ -595,6 +619,11 @@ struct HomeworkListView: View {
                                         .font(TutorType.caption)
                                         .foregroundStyle(TutorPalette.mutedInk)
                                         .lineLimit(2)
+                                    if assignment.status != "completed", let dueAt = assignment.dueAt {
+                                        Text("Due \(dueAt.formatted(date: .abbreviated, time: .shortened))")
+                                            .font(TutorType.caption)
+                                            .foregroundStyle(TutorPalette.mutedInk)
+                                    }
                                 }
                                 Spacer()
                                 Image(systemName: assignment.status == "completed" ? "checkmark.circle" : "arrow.right")

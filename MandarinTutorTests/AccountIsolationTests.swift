@@ -209,7 +209,7 @@ final class AccountIsolationTests: XCTestCase {
         XCTAssertTrue(minaMemory.contains("学习 / 學習 (xuéxí): to study [verb, education]"))
         XCTAssertFalse(minaMemory.contains("hello"))
         XCTAssertFalse(leoMemory.contains("學習"))
-        XCTAssertTrue(leoMemory.contains("0 vocabulary items mastered"))
+        XCTAssertTrue(leoMemory.contains("0 vocabulary items currently marked known"))
         XCTAssertFalse(leoMemory.contains("1 vocabulary: 1 recent missed answers"))
     }
 
@@ -442,6 +442,41 @@ final class AccountIsolationTests: XCTestCase {
         XCTAssertTrue(entry?.strokes.allSatisfy { !$0.isEmpty } ?? false)
         XCTAssertNil(unsupported)
         XCTAssertNotNil(Bundle.main.url(forResource: "ARPHICPL", withExtension: "TXT"))
+    }
+
+    func testManualVocabularyStatusIsScopedAndDoesNotCreateFakeAttempts() throws {
+        let mina = try repository.createAccount(name: "Mina", pin: "1234")
+        let leo = try repository.createAccount(name: "Leo", pin: "5678")
+        let minaWord = try learning.addVocabulary(
+            for: mina.id,
+            simplified: "茶",
+            pinyin: "chá",
+            meaning: "tea"
+        )
+        _ = try learning.addVocabulary(for: leo.id, simplified: "水", pinyin: "shuǐ", meaning: "water")
+        let now = Date()
+
+        try learning.setVocabularyStatus(itemID: minaWord.id, accountID: mina.id, status: .mastered, now: now)
+        XCTAssertEqual(minaWord.status, VocabularyStatus.mastered.rawValue)
+        let learnerMemory = try learning.tutorContext(for: mina.id)
+        XCTAssertTrue(learnerMemory.contains("1 vocabulary item currently marked known"))
+        XCTAssertFalse(learnerMemory.contains("mastered after repeated spaced reviews"))
+        XCTAssertTrue(try learning.dueVocabulary(for: mina.id, now: now).isEmpty)
+        XCTAssertEqual(try learning.statistics(for: mina.id).masteredCount, 1)
+        XCTAssertThrowsError(
+            try learning.setVocabularyStatus(itemID: minaWord.id, accountID: leo.id, status: .difficult, now: now)
+        )
+
+        try learning.setVocabularyStatus(itemID: minaWord.id, accountID: mina.id, status: .difficult, now: now)
+        XCTAssertEqual(minaWord.status, VocabularyStatus.difficult.rawValue)
+        XCTAssertEqual(minaWord.nextReviewAt, now)
+        XCTAssertEqual(minaWord.reviewCount, 0)
+        XCTAssertEqual(try learning.dueVocabulary(for: mina.id, now: now).map(\.id), [minaWord.id])
+        XCTAssertEqual(try learning.statistics(for: mina.id).masteredCount, 0)
+        XCTAssertEqual(try learning.vocabulary(for: leo.id).map(\.simplified), ["水"])
+
+        let attempts = NSFetchRequest<StudyAttempt>(entityName: "StudyAttempt")
+        XCTAssertTrue(try persistence.viewContext.fetch(attempts).isEmpty)
     }
 
     func testHomeworkCompletionPersistsScoreAndUpdatesVocabularyReview() throws {
