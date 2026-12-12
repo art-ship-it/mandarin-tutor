@@ -19,6 +19,14 @@ enum TutorServiceError: LocalizedError {
             return "Add an OpenRouter API key in AI settings to start a conversation."
         case .invalidResponse:
             return "The tutor service returned an unreadable response. Please try again."
+        case .providerRejected(let statusCode) where statusCode == 401 || statusCode == 403:
+            return "OpenRouter rejected the API key or account access (HTTP \(statusCode)). Check the learner’s AI settings and account."
+        case .providerRejected(404):
+            return "The selected OpenRouter model is unavailable (HTTP 404). Choose another model in AI settings."
+        case .providerRejected(429):
+            return "OpenRouter rate limits were reached (HTTP 429). Wait briefly or check the selected model’s limits, then retry."
+        case .providerRejected(let statusCode) where statusCode >= 500:
+            return "OpenRouter is temporarily unavailable (HTTP \(statusCode)). Check the service status and retry."
         case .providerRejected(let statusCode):
             return "OpenRouter could not complete that request (HTTP \(statusCode)). Check the API key, model availability, and account balance."
         case .emptyReply:

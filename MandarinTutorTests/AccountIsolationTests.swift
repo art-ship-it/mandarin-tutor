@@ -348,6 +348,19 @@ final class AccountIsolationTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode([AIHomeworkQuestion].self, from: assignment.payloadJSON), questions)
     }
 
+    func testOpenRouterErrorsExplainRateLimitsAndProviderAvailability() {
+        let rateLimitMessage = TutorServiceError.providerRejected(statusCode: 429).localizedDescription
+        let missingModelMessage = TutorServiceError.providerRejected(statusCode: 404).localizedDescription
+        let providerMessage = TutorServiceError.providerRejected(statusCode: 503).localizedDescription
+
+        XCTAssertTrue(rateLimitMessage.localizedCaseInsensitiveContains("rate limits"))
+        XCTAssertTrue(rateLimitMessage.contains("429"))
+        XCTAssertTrue(missingModelMessage.localizedCaseInsensitiveContains("model"))
+        XCTAssertTrue(missingModelMessage.contains("404"))
+        XCTAssertTrue(providerMessage.localizedCaseInsensitiveContains("temporarily unavailable"))
+        XCTAssertTrue(providerMessage.contains("503"))
+    }
+
     func testHomeworkCompletionPersistsScoreAndUpdatesVocabularyReview() throws {
         let account = try repository.createAccount(name: "Mina", pin: "1234")
         let word = try learning.addVocabulary(
