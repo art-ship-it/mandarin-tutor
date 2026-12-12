@@ -5,7 +5,7 @@ final class PersistenceController {
     let viewContext: NSManagedObjectContext
 
     init(inMemory: Bool = false) throws {
-        let coordinator = NSPersistentStoreCoordinator(managedObjectModel: AccountModel.make())
+        let coordinator = NSPersistentStoreCoordinator(managedObjectModel: AccountModel.shared)
         if inMemory {
             try coordinator.addPersistentStore(
                 ofType: NSInMemoryStoreType,

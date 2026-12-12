@@ -15,6 +15,15 @@ final class AccountIsolationTests: XCTestCase {
         learning = LearningRepository(context: persistence.viewContext)
     }
 
+    func testPersistenceControllersReuseTheSharedManagedObjectModel() throws {
+        let secondPersistence = try PersistenceController(inMemory: true)
+        let firstModel = try XCTUnwrap(persistence.viewContext.persistentStoreCoordinator?.managedObjectModel)
+        let secondModel = try XCTUnwrap(secondPersistence.viewContext.persistentStoreCoordinator?.managedObjectModel)
+
+        XCTAssertTrue(firstModel === AccountModel.shared)
+        XCTAssertTrue(secondModel === firstModel)
+    }
+
     override func tearDownWithError() throws {
         repository = nil
         learning = nil

@@ -110,6 +110,8 @@ final class CharacterPractice: NSManagedObject, Identifiable {
 }
 
 enum AccountModel {
+    static let shared = make()
+
     static func make() -> NSManagedObjectModel {
         let model = NSManagedObjectModel()
 
