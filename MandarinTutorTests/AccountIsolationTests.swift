@@ -491,6 +491,38 @@ final class AccountIsolationTests: XCTestCase {
         )
     }
 
+    func testHomeworkWorksheetPaginatesBeforeAddingTheSeparateAnswerKey() throws {
+        let questions = (1...3).map { index in
+            let choices = ["词", "字", "语", "句", "音"].map {
+                String($0) + String(repeating: $0, count: 179)
+            }
+            AIHomeworkQuestion(
+                prompt: "\(index). " + String(repeating: "这是一道关于中文词汇和语法的练习题。", count: 12),
+                choices: choices,
+                correctAnswer: choices[0],
+                explanation: String(repeating: "这个答案的解释帮助学习者理解中文词汇。", count: 20)
+            )
+        }
+
+        let data = try HomeworkWorksheetPDFRenderer.makePDF(
+            title: "Extended Mandarin practice",
+            instructions: "Choose the best answer and review the separate answer key.",
+            questions: questions
+        )
+        let document = try XCTUnwrap(PDFDocument(data: data))
+        let pageText = try (0..<document.pageCount).map { index in
+            try XCTUnwrap(document.page(at: index)?.string)
+        }
+        let firstAnswerKeyPage = try XCTUnwrap(pageText.firstIndex { $0.contains("Homework answer key") })
+
+        XCTAssertGreaterThan(firstAnswerKeyPage, 1)
+        XCTAssertTrue(pageText[..<firstAnswerKeyPage].allSatisfy { $0.contains("Homework worksheet") })
+        XCTAssertTrue(pageText[firstAnswerKeyPage...].allSatisfy { $0.contains("Homework answer key") })
+        XCTAssertTrue(pageText[..<firstAnswerKeyPage].joined().contains("词词"))
+        XCTAssertFalse(pageText[..<firstAnswerKeyPage].joined().contains("这个答案的解释"))
+        XCTAssertTrue(pageText[firstAnswerKeyPage...].joined().contains("这个答案的解释"))
+    }
+
     func testStrokeOrderRepositoryLoadsBundledOrderedDataOffline() async throws {
         let entry = try await StrokeOrderRepository.shared.characterData(for: "你")
         let unsupported = try await StrokeOrderRepository.shared.characterData(for: "A")
