@@ -496,7 +496,7 @@ final class AccountIsolationTests: XCTestCase {
             let choices = ["词", "字", "语", "句", "音"].map {
                 String($0) + String(repeating: $0, count: 179)
             }
-            AIHomeworkQuestion(
+            return AIHomeworkQuestion(
                 prompt: "\(index). " + String(repeating: "这是一道关于中文词汇和语法的练习题。", count: 12),
                 choices: choices,
                 correctAnswer: choices[0],
