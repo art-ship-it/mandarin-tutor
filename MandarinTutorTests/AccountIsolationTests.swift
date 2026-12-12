@@ -433,6 +433,64 @@ final class AccountIsolationTests: XCTestCase {
         XCTAssertThrowsError(try VocabularyWorksheetPDFRenderer.makePDF(entries: []))
     }
 
+    func testHomeworkWorksheetKeepsAnswersAndExplanationsOffTheLearnerPages() throws {
+        let questions = [
+            AIHomeworkQuestion(
+                prompt: "Choose the correct greeting for 你好。",
+                choices: ["Hello", "Goodbye", "Thank you"],
+                correctAnswer: "Hello",
+                explanation: "EXPLANATION ONLY: 你好 is a common greeting."
+            ),
+            AIHomeworkQuestion(
+                prompt: "What does 水 mean?",
+                choices: ["Water", "Tea", "Rice"],
+                correctAnswer: "Water",
+                explanation: "EXPLANATION ONLY: 水 means water."
+            ),
+            AIHomeworkQuestion(
+                prompt: "Choose the pinyin for 茶.",
+                choices: ["chá", "shuǐ", "mǐfàn"],
+                correctAnswer: "chá",
+                explanation: "EXPLANATION ONLY: 茶 is pronounced chá."
+            )
+        ]
+
+        let data = try HomeworkWorksheetPDFRenderer.makePDF(
+            title: "Mandarin review",
+            instructions: "Circle the best answer.",
+            questions: questions
+        )
+        let document = try XCTUnwrap(PDFDocument(data: data))
+        let studentPage = try XCTUnwrap(document.page(at: 0)?.string)
+        let answerPage = try XCTUnwrap(document.page(at: 1)?.string)
+
+        XCTAssertEqual(document.pageCount, 2)
+        XCTAssertEqual(document.page(at: 0)?.bounds(for: .mediaBox).width ?? 0, 595, accuracy: 1)
+        XCTAssertTrue(studentPage.contains("Homework worksheet"))
+        XCTAssertTrue(studentPage.contains("Choose the correct greeting"))
+        XCTAssertTrue(studentPage.contains("Goodbye"))
+        XCTAssertFalse(studentPage.contains("EXPLANATION ONLY"))
+        XCTAssertTrue(answerPage.contains("Homework answer key"))
+        XCTAssertTrue(answerPage.contains("EXPLANATION ONLY"))
+        XCTAssertThrowsError(
+            try HomeworkWorksheetPDFRenderer.makePDF(title: "Empty", instructions: "None", questions: [])
+        )
+        var invalidQuestions = questions
+        invalidQuestions[0] = AIHomeworkQuestion(
+            prompt: "Choose the correct greeting for 你好。",
+            choices: ["Hello", "Goodbye", "Thank you"],
+            correctAnswer: "Not an option",
+            explanation: "This answer is not present in the choices."
+        )
+        XCTAssertThrowsError(
+            try HomeworkWorksheetPDFRenderer.makePDF(
+                title: "Mandarin review",
+                instructions: "Circle the best answer.",
+                questions: invalidQuestions
+            )
+        )
+    }
+
     func testStrokeOrderRepositoryLoadsBundledOrderedDataOffline() async throws {
         let entry = try await StrokeOrderRepository.shared.characterData(for: "你")
         let unsupported = try await StrokeOrderRepository.shared.characterData(for: "A")

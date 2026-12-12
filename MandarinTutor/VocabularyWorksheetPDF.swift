@@ -140,3 +140,154 @@ private enum VocabularyWorksheetError: LocalizedError {
         "Add or select vocabulary before creating a worksheet."
     }
 }
+
+enum HomeworkWorksheetPDFRenderer {
+    private static let page = CGRect(x: 0, y: 0, width: 595, height: 842)
+    private static let textWidth: CGFloat = 505
+    private static let contentBottom: CGFloat = 790
+
+    static func makePDF(title: String, instructions: String, questions: [AIHomeworkQuestion]) throws -> Data {
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanInstructions = instructions.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanTitle.isEmpty,
+              cleanTitle.count <= 120,
+              !cleanInstructions.isEmpty,
+              cleanInstructions.count <= 400,
+              (3...8).contains(questions.count),
+              questions.allSatisfy({
+                  let prompt = $0.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+                  let choices = $0.choices.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                  let answer = $0.correctAnswer.trimmingCharacters(in: .whitespacesAndNewlines)
+                  let explanation = $0.explanation.trimmingCharacters(in: .whitespacesAndNewlines)
+                  return !prompt.isEmpty
+                      && prompt.count <= 300
+                      && (2...5).contains(choices.count)
+                      && choices.allSatisfy { !$0.isEmpty && $0.count <= 200 }
+                      && Set(choices).count == choices.count
+                      && choices.filter { $0 == answer }.count == 1
+                      && !explanation.isEmpty
+                      && explanation.count <= 600
+              }) else {
+            throw HomeworkWorksheetError.invalidAssignment
+        }
+
+        let renderer = UIGraphicsPDFRenderer(bounds: page)
+        return renderer.pdfData { context in
+            for answerKey in [false, true] {
+                var cursorY: CGFloat = 110
+                var pageNumber = 0
+
+                func beginPage() {
+                    context.beginPage()
+                    pageNumber += 1
+                    drawHeader(
+                        answerKey ? "Homework answer key" : "Homework worksheet",
+                        title: cleanTitle,
+                        instructions: answerKey ? "" : cleanInstructions,
+                        pageNumber: pageNumber,
+                        context: context.cgContext
+                    )
+                    cursorY = 110
+                }
+
+                beginPage()
+                for (index, question) in questions.enumerated() {
+                    let answer = answerKey
+                        ? "\nAnswer: \(question.correctAnswer)\nExplanation: \(question.explanation)"
+                        : "\n" + question.choices.enumerated()
+                            .map { "\($0.offset + 1). \($0.element)" }
+                            .joined(separator: "\n")
+                    let text = "\(index + 1). \(question.prompt)\(answer)"
+                    let textHeight = measuredHeight(text)
+                    let blockHeight = textHeight + 22
+                    if cursorY + blockHeight > contentBottom, cursorY > 110 {
+                        beginPage()
+                    }
+
+                    draw(
+                        text,
+                        in: CGRect(x: 45, y: cursorY, width: textWidth, height: min(blockHeight, contentBottom - cursorY)),
+                        font: chineseFont(size: 13),
+                        color: UIColor(TutorPalette.ink)
+                    )
+                    cursorY += blockHeight
+                    context.cgContext.setStrokeColor(UIColor(TutorPalette.rule).cgColor)
+                    context.cgContext.setLineWidth(0.7)
+                    context.cgContext.move(to: CGPoint(x: 45, y: cursorY))
+                    context.cgContext.addLine(to: CGPoint(x: 550, y: cursorY))
+                    context.cgContext.strokePath()
+                    cursorY += 12
+                }
+            }
+        }
+    }
+
+    private static func drawHeader(
+        _ heading: String,
+        title: String,
+        instructions: String,
+        pageNumber: Int,
+        context: CGContext
+    ) {
+        context.setFillColor(UIColor.white.cgColor)
+        context.fill(page)
+        context.setFillColor(UIColor(TutorPalette.cinnabar).cgColor)
+        context.fill(CGRect(x: 38, y: 34, width: 5, height: 54))
+        draw(
+            heading,
+            in: CGRect(x: 52, y: 34, width: 475, height: 28),
+            font: UIFont.systemFont(ofSize: 20, weight: .semibold),
+            color: UIColor(TutorPalette.ink)
+        )
+        draw(
+            title,
+            in: CGRect(x: 52, y: 61, width: 475, height: 20),
+            font: chineseFont(size: 12),
+            color: UIColor(TutorPalette.cinnabar)
+        )
+        if !instructions.isEmpty {
+            draw(
+                instructions,
+                in: CGRect(x: 52, y: 81, width: 490, height: 25),
+                font: chineseFont(size: 9),
+                color: UIColor(TutorPalette.mutedInk)
+            )
+        }
+        draw(
+            "Mandarin Tutor · A4 · Page \(pageNumber)",
+            in: CGRect(x: 45, y: 812, width: 505, height: 16),
+            font: UIFont.systemFont(ofSize: 9),
+            color: UIColor(TutorPalette.mutedInk)
+        )
+    }
+
+    private static func measuredHeight(_ text: String) -> CGFloat {
+        let font = chineseFont(size: 13)
+        let bounds = (text as NSString).boundingRect(
+            with: CGSize(width: textWidth, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font],
+            context: nil
+        )
+        return ceil(bounds.height)
+    }
+
+    private static func draw(_ text: String, in rect: CGRect, font: UIFont, color: UIColor) {
+        (text as NSString).draw(in: rect, withAttributes: [
+            .font: font,
+            .foregroundColor: color
+        ])
+    }
+
+    private static func chineseFont(size: CGFloat) -> UIFont {
+        UIFont(name: "PingFangSC-Regular", size: size) ?? UIFont.systemFont(ofSize: size)
+    }
+}
+
+private enum HomeworkWorksheetError: LocalizedError {
+    case invalidAssignment
+
+    var errorDescription: String? {
+        "This assignment does not contain valid questions for a worksheet."
+    }
+}

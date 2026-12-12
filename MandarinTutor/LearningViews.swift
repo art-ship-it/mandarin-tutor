@@ -836,6 +836,7 @@ struct HomeworkListView: View {
 
 private enum AIHomeworkFocus: String, CaseIterable, Identifiable, Hashable {
     case adaptive
+    case vocabulary
     case translation
     case grammar
     case sentenceBuilding
@@ -847,6 +848,7 @@ private enum AIHomeworkFocus: String, CaseIterable, Identifiable, Hashable {
     var title: String {
         switch self {
         case .adaptive: return "Adaptive mixed practice"
+        case .vocabulary: return "Vocabulary"
         case .translation: return "Translation"
         case .grammar: return "Grammar"
         case .sentenceBuilding: return "Sentence building"
@@ -859,6 +861,8 @@ private enum AIHomeworkFocus: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .adaptive:
             return "Choose question types that address this learner's recent mistakes and due vocabulary."
+        case .vocabulary:
+            return "Test the meaning, pinyin, or appropriate use of this learner's due Mandarin vocabulary."
         case .translation:
             return "Ask the learner to translate short, level-appropriate Mandarin or English phrases. Include context when a phrase has more than one valid translation."
         case .grammar:
@@ -889,6 +893,7 @@ private struct AIQuizHomeworkView: View {
     @State private var correctCount = 0
     @State private var isFinished = false
     @State private var errorMessage: String?
+    @State private var worksheetURL: URL?
 
     private var question: AIHomeworkQuestion? {
         questions.indices.contains(questionIndex) ? questions[questionIndex] : nil
@@ -898,6 +903,18 @@ private struct AIQuizHomeworkView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    if let worksheetURL {
+                        ShareLink(item: worksheetURL) {
+                            Label("Share or print homework worksheet", systemImage: "square.and.arrow.up")
+                                .font(TutorType.caption.weight(.semibold))
+                                .foregroundStyle(TutorPalette.cinnabar)
+                        }
+                    }
+                    if let errorMessage {
+                        Text(errorMessage)
+                            .font(TutorType.caption)
+                            .foregroundStyle(TutorPalette.cinnabar)
+                    }
                     if isFinished {
                         ContentUnavailableView(
                             "Assignment complete",
@@ -948,11 +965,6 @@ private struct AIQuizHomeworkView: View {
                                 .font(TutorType.caption)
                                 .foregroundStyle(TutorPalette.mutedInk)
                         }
-                        if let errorMessage {
-                            Text(errorMessage)
-                                .font(TutorType.caption)
-                                .foregroundStyle(TutorPalette.cinnabar)
-                        }
                         Button(isAnswered
                             ? (questionIndex == questions.count - 1 ? "Finish assignment" : "Next question")
                             : "Check answer") {
@@ -968,7 +980,7 @@ private struct AIQuizHomeworkView: View {
                         ContentUnavailableView(
                             "Assignment unavailable",
                             systemImage: "exclamationmark.triangle",
-                            description: Text(errorMessage ?? "The saved questions could not be opened.")
+                            description: Text("The saved questions could not be opened.")
                         )
                     }
                 }
@@ -982,6 +994,13 @@ private struct AIQuizHomeworkView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close") { dismiss() }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button(action: createWorksheet) {
+                        Image(systemName: "doc.richtext")
+                    }
+                    .disabled(questions.isEmpty)
+                    .accessibilityLabel("Create a homework worksheet")
                 }
             }
             .task {
@@ -1009,6 +1028,23 @@ private struct AIQuizHomeworkView: View {
             errorMessage = nil
         } catch {
             errorMessage = "The saved assignment could not be opened: \(error.localizedDescription)"
+        }
+    }
+
+    private func createWorksheet() {
+        do {
+            let data = try HomeworkWorksheetPDFRenderer.makePDF(
+                title: assignment.title,
+                instructions: assignment.instructions,
+                questions: questions
+            )
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("MandarinTutor-Homework-\(UUID().uuidString).pdf")
+            try data.write(to: url, options: .atomic)
+            worksheetURL = url
+            errorMessage = nil
+        } catch {
+            errorMessage = "Could not create the homework worksheet: \(error.localizedDescription)"
         }
     }
 
