@@ -409,6 +409,17 @@ final class AccountIsolationTests: XCTestCase {
         XCTAssertThrowsError(try VocabularyWorksheetPDFRenderer.makePDF(entries: []))
     }
 
+    func testStrokeOrderRepositoryLoadsBundledOrderedDataOffline() async throws {
+        let entry = try await StrokeOrderRepository.shared.characterData(for: "你")
+        let unsupported = try await StrokeOrderRepository.shared.characterData(for: "A")
+
+        XCTAssertEqual(entry?.character, "你")
+        XCTAssertGreaterThan(entry?.strokes.count ?? 0, 1)
+        XCTAssertTrue(entry?.strokes.allSatisfy { !$0.isEmpty } ?? false)
+        XCTAssertNil(unsupported)
+        XCTAssertNotNil(Bundle.main.url(forResource: "ARPHICPL", withExtension: "TXT"))
+    }
+
     func testHomeworkCompletionPersistsScoreAndUpdatesVocabularyReview() throws {
         let account = try repository.createAccount(name: "Mina", pin: "1234")
         let word = try learning.addVocabulary(

@@ -1,8 +1,8 @@
 # iPad build and installation
 
-Mandarin Tutor is a standard, native iPadOS application. The app target is iPad-only (`TARGETED_DEVICE_FAMILY = 2`), builds for `arm64`, and has an iPadOS 17.0 minimum deployment target. The iPad Pro 10.5-inch uses arm64, so it does not need a jailbreak-specific binary or entitlement.
+Mandarin Tutor is a native iPadOS application. The app target is iPad-only (`TARGETED_DEVICE_FAMILY = 2`), builds for `arm64`, and has an iPadOS 17.0 minimum deployment target. The iPad Pro 10.5-inch uses arm64.
 
-The app does not depend on palera1n, Sileo, rootful paths, or jailbreak entitlements. Leave the existing rootless palera1n setup unchanged. Sileo installs jailbreak packages; it is not the installation route for this `.ipa`.
+The preferred installation route for the target iPad is a palera1n rootless `.deb` installed and updated through Sileo. That distribution route is still under investigation: this repository does not yet contain a `.deb`, and no package has been installed or updated on the physical iPad. A normal IPA cannot be made Sileo-compatible merely by placing it inside a Debian archive; package layout, signing, app registration, launch and update behavior all need end-to-end verification.
 
 ## Build remotely with GitHub Actions
 
@@ -12,18 +12,19 @@ No Xcode installation, administrator access, Apple account, signing credential, 
 
 The workflow pins Xcode 16.4 on `macos-15`. That toolchain supports the project's iPadOS 17.0 deployment target; the hosted iPad simulator may run a newer iOS version than the deployment target.
 
-## Signing and installation requirements
+## Sileo / palera1n rootless installation status
 
-The remote workflow deliberately does not sign the app and has no Apple credentials configured. The downloaded IPA therefore cannot be installed or launched as-is: iPadOS requires a valid code signature and provisioning. Do not put signing certificates, Apple passwords, provisioning profiles, OpenRouter keys, or other credentials in the repository. If you later choose to add automated signing, keep credentials only in protected GitHub Actions secrets and restrict who can run workflows that access them; signing is not enabled by this workflow.
+TrollStore is not a viable route for iPadOS 17.7.11: its [upstream supported-version list](https://github.com/opa334/TrollStore#trollstore) ends at iOS 17.0 and excludes 17.0.1 and later.
 
-For personal installation without changing rootless palera1n:
+The app must be packaged specifically for the palera1n rootless environment, then registered with iPadOS so its icon and launch services work. The package also needs a signing strategy that the target jailbreak accepts. Install, launch, in-place update, data preservation, and rollback have not yet been verified on the target hardware; therefore this repository does not claim that a Sileo source or `.deb` is ready.
 
-1. Download the unsigned IPA from the GitHub Actions run.
-2. Use AltStore Classic with AltServer on a compatible Mac or Windows computer to sign and install the IPA with your Apple account. The computer used for AltServer does not need Xcode. If your M2 Mac cannot install or run AltServer without administrator access, use another computer already able to run AltServer; remote CI does not remove Apple's device-side signing requirement.
-3. On the iPad, enable **Settings → Privacy & Security → Developer Mode** if requested, restart and confirm, and trust the developer profile under **Settings → General → VPN & Device Management** if prompted.
-4. Refresh the app through AltStore when requested. A free Apple account generally requires refreshing sideloaded apps every seven days and is subject to Apple's provisioning limits. See [AltStore's macOS guide](https://faq.altstore.io/altstore-classic/how-to-install-altstore-macos) and [app-refresh details](https://faq.altstore.io/altstore-classic/your-altstore).
+Do not install an unverified package or add an unverified repository to Sileo. The remaining verification requires the actual iPad, its palera1n/Sileo environment, and a test package built for that environment. No administrator access on the Mac is assumed; builds continue on GitHub-hosted macOS runners.
 
-This is a conventional signed iPad application, not a jailbreak package. palera1n and Sileo do not sign or install this IPA; leave the existing rootless jailbreak setup unchanged. TrollStore is not suitable for iPadOS 17.7.11: its [upstream supported-version list](https://github.com/opa334/TrollStore#trollstore) ends at iOS 17.0 and excludes 17.0.1 and later.
+## Signed IPA fallback
+
+The remote workflow deliberately does not sign the app and has no Apple credentials configured. Its unsigned IPA cannot be installed or launched as-is: iPadOS requires a valid code signature and provisioning. Do not put signing certificates, Apple passwords, provisioning profiles, OpenRouter keys, or other credentials in the repository.
+
+If Sileo packaging proves unsuitable, a conventionally signed IPA is a separate fallback. It can be installed with a compatible sideloading tool such as AltStore, but requires Apple signing/provisioning and is not the currently verified installation method. AltStore refresh and provisioning limits apply to free Apple accounts; see [AltStore's macOS guide](https://faq.altstore.io/altstore-classic/how-to-install-altstore-macos) and [app-refresh details](https://faq.altstore.io/altstore-classic/your-altstore). A computer used for AltServer does not need Xcode, but remote CI does not remove Apple's device-side signing requirement.
 
 ## Export a development-signed IPA locally
 
@@ -46,3 +47,5 @@ Alternatively, with Xcode installed and the iPad connected, select it as Xcode's
 ## Compatibility and verification
 
 The project is configured for a native arm64 iPad build with an iPadOS 17.0 minimum deployment target. GitHub Actions performs the build and automated tests remotely; successful workflow artifacts are evidence of CI build/test results, not a claim that the IPA has been signed or installed on the actual iPad. Device installation still requires Apple signing and must be verified on the target iPad.
+
+The writing lab bundles offline stroke-order graphics from [Make Me a Hanzi](https://github.com/skishore/makemeahanzi), revision `bddc96d41bef78427ed0e034e9f7e31d71fd1b92`. The app includes the Arphic Public License and source notice with the data. Guides follow Mainland China order; the dataset does not cover every character or regional variant. Handwriting remains unscored because the app does not have validated handwriting-recognition technology.

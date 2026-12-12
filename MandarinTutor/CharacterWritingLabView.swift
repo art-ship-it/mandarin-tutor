@@ -16,6 +16,19 @@ struct CharacterWritingLabView: View {
     @State private var history: [CharacterPractice] = []
     @State private var worksheetURL: URL?
     @State private var errorMessage: String?
+    @State private var selectedGuideIndex = 0
+    @State private var strokeGuide: StrokeOrderCharacter?
+    @State private var strokeGuideLoading = false
+    @State private var strokeGuideError: String?
+
+    private var guideCharacters: [String] {
+        character.filter { !$0.isWhitespace }.map { String($0) }
+    }
+
+    private var selectedGuideCharacter: String? {
+        guard guideCharacters.indices.contains(selectedGuideIndex) else { return nil }
+        return guideCharacters[selectedGuideIndex]
+    }
 
     var body: some View {
         NavigationStack {
@@ -32,6 +45,63 @@ struct CharacterWritingLabView: View {
                         TextField("English meaning", text: $meaning)
                     }
                     .textFieldStyle(.roundedBorder)
+                    .paperCard()
+
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(alignment: .firstTextBaseline) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Learn the stroke order")
+                                    .font(TutorType.title)
+                                    .foregroundStyle(TutorPalette.ink)
+                                Text("Offline reference data for common simplified and traditional characters.")
+                                    .font(TutorType.caption)
+                                    .foregroundStyle(TutorPalette.mutedInk)
+                            }
+                            Spacer(minLength: 0)
+                        }
+
+                        if guideCharacters.count > 1 {
+                            HStack(spacing: 8) {
+                                ForEach(guideCharacters.indices, id: \.self) { index in
+                                    Button {
+                                        selectedGuideIndex = index
+                                    } label: {
+                                        Text(guideCharacters[index])
+                                            .font(.system(size: 20, design: .serif))
+                                            .foregroundStyle(index == selectedGuideIndex ? .white : TutorPalette.ink)
+                                            .frame(minWidth: 42, minHeight: 42)
+                                            .background(
+                                                index == selectedGuideIndex ? TutorPalette.cinnabar : TutorPalette.paper,
+                                                in: RoundedRectangle(cornerRadius: 10)
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("Show stroke order for \(guideCharacters[index])")
+                                    .accessibilityAddTraits(index == selectedGuideIndex ? .isSelected : [])
+                                }
+                            }
+                        }
+
+                        if strokeGuideLoading {
+                            ProgressView("Loading stroke order...")
+                                .tint(TutorPalette.cinnabar)
+                        } else if let strokeGuide {
+                            StrokeOrderGuideView(entry: strokeGuide)
+                        } else if let strokeGuideError {
+                            Text(strokeGuideError)
+                                .font(TutorType.caption)
+                                .foregroundStyle(TutorPalette.cinnabar)
+                        } else if let selectedGuideCharacter {
+                            Text("No verified stroke-order reference is available for \(selectedGuideCharacter). Freehand practice is still available below.")
+                                .font(TutorType.caption)
+                                .foregroundStyle(TutorPalette.mutedInk)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            Text("Enter a Chinese character to see its stroke-order reference.")
+                                .font(TutorType.caption)
+                                .foregroundStyle(TutorPalette.mutedInk)
+                        }
+                    }
                     .paperCard()
 
                     VStack(alignment: .leading, spacing: 12) {
@@ -95,7 +165,7 @@ struct CharacterWritingLabView: View {
                     }
                     .paperCard()
 
-                    Text("This lab saves your drawing history but does not score stroke order, proportions, or correctness. Stroke-order guides are not shown because verified, appropriately licensed stroke data has not been added.")
+                    Text("Saved drawings stay private to this learner profile. Stroke guides are visual references only; this lab does not score handwriting accuracy.")
                         .font(TutorType.caption)
                         .foregroundStyle(TutorPalette.mutedInk)
                         .fixedSize(horizontal: false, vertical: true)
@@ -155,11 +225,17 @@ struct CharacterWritingLabView: View {
             .task {
                 refreshHistory()
             }
+            .task(id: selectedGuideCharacter) {
+                await loadStrokeGuide()
+            }
             .onChange(of: learning.changeID) { _, _ in refreshHistory() }
             .onChange(of: sessions.activeAccountID) { _, activeID in
                 if activeID != accountID { dismiss() }
             }
-            .onChange(of: character) { _, _ in worksheetURL = nil }
+            .onChange(of: character) { _, _ in
+                worksheetURL = nil
+                selectedGuideIndex = 0
+            }
             .onChange(of: pinyin) { _, _ in worksheetURL = nil }
             .onChange(of: meaning) { _, _ in worksheetURL = nil }
         }
@@ -212,6 +288,26 @@ struct CharacterWritingLabView: View {
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    private func loadStrokeGuide() async {
+        strokeGuide = nil
+        strokeGuideError = nil
+        guard let selectedGuideCharacter else { return }
+        strokeGuideLoading = true
+        defer {
+            if !Task.isCancelled {
+                strokeGuideLoading = false
+            }
+        }
+        do {
+            let entry = try await StrokeOrderRepository.shared.characterData(for: selectedGuideCharacter)
+            guard !Task.isCancelled else { return }
+            strokeGuide = entry
+        } catch {
+            guard !Task.isCancelled else { return }
+            strokeGuideError = "Could not load stroke order: \(error.localizedDescription)"
         }
     }
 }

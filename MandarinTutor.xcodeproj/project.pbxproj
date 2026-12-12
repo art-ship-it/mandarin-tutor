@@ -38,6 +38,12 @@
 		A10000000000000000000023 /* UserNotifications.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F1000000000000000000000A /* UserNotifications.framework */; };
 		A10000000000000000000024 /* PDFKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F1000000000000000000000B /* PDFKit.framework */; };
 		A10000000000000000000025 /* VocabularyWorksheetPDF.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000016 /* VocabularyWorksheetPDF.swift */; };
+		A10000000000000000000026 /* StrokeOrderGuide.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000017 /* StrokeOrderGuide.swift */; };
+		A10000000000000000000027 /* graphics.txt in Resources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000018 /* graphics.txt */; };
+		A10000000000000000000028 /* stroke-order-index.json in Resources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000019 /* stroke-order-index.json */; };
+		A10000000000000000000029 /* ARPHICPL.TXT in Resources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000020 /* ARPHICPL.TXT */; };
+		A1000000000000000000002A /* NOTICE.txt in Resources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000021 /* NOTICE.txt */; };
+		A1000000000000000000002B /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F1000000000000000000000C /* WebKit.framework */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -63,6 +69,11 @@
 		B10000000000000000000014 /* CharacterWritingLabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CharacterWritingLabView.swift; sourceTree = "<group>"; };
 		B10000000000000000000015 /* StudyReminderScheduler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudyReminderScheduler.swift; sourceTree = "<group>"; };
 		B10000000000000000000016 /* VocabularyWorksheetPDF.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VocabularyWorksheetPDF.swift; sourceTree = "<group>"; };
+		B10000000000000000000017 /* StrokeOrderGuide.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StrokeOrderGuide.swift; sourceTree = "<group>"; };
+		B10000000000000000000018 /* graphics.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = graphics.txt; sourceTree = "<group>"; };
+		B10000000000000000000019 /* stroke-order-index.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "stroke-order-index.json"; sourceTree = "<group>"; };
+		B10000000000000000000020 /* ARPHICPL.TXT */ = {isa = PBXFileReference; lastKnownFileType = text; path = ARPHICPL.TXT; sourceTree = "<group>"; };
+		B10000000000000000000021 /* NOTICE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = NOTICE.txt; sourceTree = "<group>"; };
 		F10000000000000000000001 /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
 		F10000000000000000000002 /* CoreData.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreData.framework; path = System/Library/Frameworks/CoreData.framework; sourceTree = SDKROOT; };
 		F10000000000000000000003 /* XCTest.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = XCTest.framework; path = Platforms/iPhoneSimulator.platform/Developer/Library/Frameworks/XCTest.framework; sourceTree = DEVELOPER_DIR; };
@@ -74,10 +85,11 @@
 		F10000000000000000000009 /* UIKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UIKit.framework; path = System/Library/Frameworks/UIKit.framework; sourceTree = SDKROOT; };
 		F1000000000000000000000A /* UserNotifications.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UserNotifications.framework; path = System/Library/Frameworks/UserNotifications.framework; sourceTree = SDKROOT; };
 		F1000000000000000000000B /* PDFKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = PDFKit.framework; path = System/Library/Frameworks/PDFKit.framework; sourceTree = SDKROOT; };
+		F1000000000000000000000C /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
-		C10000000000000000000001 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (A1000000000000000000000A, A1000000000000000000000B, A1000000000000000000000D, A10000000000000000000015, A10000000000000000000017, A10000000000000000000018, A10000000000000000000020, A10000000000000000000021, A10000000000000000000023,); runOnlyForDeploymentPostprocessing = 0; };
+		C10000000000000000000001 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (A1000000000000000000000A, A1000000000000000000000B, A1000000000000000000000D, A10000000000000000000015, A10000000000000000000017, A10000000000000000000018, A10000000000000000000020, A10000000000000000000021, A10000000000000000000023, A1000000000000000000002B,); runOnlyForDeploymentPostprocessing = 0; };
 		C10000000000000000000002 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (A1000000000000000000000C, A10000000000000000000024,); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXFrameworksBuildPhase section */
 
@@ -89,7 +101,7 @@
 		};
 		D10000000000000000000002 /* MandarinTutor */ = {
 			isa = PBXGroup;
-			children = (B10000000000000000000001, B10000000000000000000002, B10000000000000000000003, B10000000000000000000004, B10000000000000000000005, B10000000000000000000006, B10000000000000000000007, B10000000000000000000008, B1000000000000000000000A, B1000000000000000000000B, B1000000000000000000000C, B1000000000000000000000D, B1000000000000000000000E, B10000000000000000000011, B10000000000000000000012, B10000000000000000000013, B10000000000000000000014, B10000000000000000000015, B10000000000000000000016,);
+			children = (B10000000000000000000001, B10000000000000000000002, B10000000000000000000003, B10000000000000000000004, B10000000000000000000005, B10000000000000000000006, B10000000000000000000007, B10000000000000000000008, B1000000000000000000000A, B1000000000000000000000B, B1000000000000000000000C, B1000000000000000000000D, B1000000000000000000000E, B10000000000000000000011, B10000000000000000000012, B10000000000000000000013, B10000000000000000000014, B10000000000000000000015, B10000000000000000000016, B10000000000000000000017, D10000000000000000000006,);
 			path = MandarinTutor;
 			sourceTree = "<group>";
 		};
@@ -99,8 +111,9 @@
 			path = MandarinTutorTests;
 			sourceTree = "<group>";
 		};
-		D10000000000000000000004 /* Frameworks */ = {isa = PBXGroup; children = (F10000000000000000000001, F10000000000000000000002, F10000000000000000000003, F10000000000000000000004, F10000000000000000000005, F10000000000000000000006, F10000000000000000000007, F10000000000000000000008, F10000000000000000000009, F1000000000000000000000A, F1000000000000000000000B,); name = Frameworks; sourceTree = "<group>"; };
+		D10000000000000000000004 /* Frameworks */ = {isa = PBXGroup; children = (F10000000000000000000001, F10000000000000000000002, F10000000000000000000003, F10000000000000000000004, F10000000000000000000005, F10000000000000000000006, F10000000000000000000007, F10000000000000000000008, F10000000000000000000009, F1000000000000000000000A, F1000000000000000000000B, F1000000000000000000000C,); name = Frameworks; sourceTree = "<group>"; };
 		D10000000000000000000005 /* Products */ = {isa = PBXGroup; children = (B1000000000000000000000F, B10000000000000000000010,); name = Products; sourceTree = "<group>"; };
+		D10000000000000000000006 /* Stroke-order data */ = {isa = PBXGroup; children = (B10000000000000000000018, B10000000000000000000019, B10000000000000000000020, B10000000000000000000021,); path = Resources/StrokeOrder; sourceTree = "<group>"; };
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -154,12 +167,12 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXSourcesBuildPhase section */
-		H10000000000000000000001 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000001, A10000000000000000000002, A10000000000000000000003, A10000000000000000000004, A10000000000000000000005, A10000000000000000000006, A10000000000000000000007, A10000000000000000000008, A1000000000000000000000E, A1000000000000000000000F, A10000000000000000000010, A10000000000000000000011, A10000000000000000000012, A10000000000000000000013, A10000000000000000000014, A10000000000000000000016, A10000000000000000000019, A10000000000000000000022, A10000000000000000000025,); runOnlyForDeploymentPostprocessing = 0; };
+		H10000000000000000000001 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000001, A10000000000000000000002, A10000000000000000000003, A10000000000000000000004, A10000000000000000000005, A10000000000000000000006, A10000000000000000000007, A10000000000000000000008, A1000000000000000000000E, A1000000000000000000000F, A10000000000000000000010, A10000000000000000000011, A10000000000000000000012, A10000000000000000000013, A10000000000000000000014, A10000000000000000000016, A10000000000000000000019, A10000000000000000000022, A10000000000000000000025, A10000000000000000000026,); runOnlyForDeploymentPostprocessing = 0; };
 		H10000000000000000000002 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000009,); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXResourcesBuildPhase section */
-		I10000000000000000000001 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		I10000000000000000000001 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000027, A10000000000000000000028, A10000000000000000000029, A1000000000000000000002A,); runOnlyForDeploymentPostprocessing = 0; };
 		I10000000000000000000002 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXResourcesBuildPhase section */
 

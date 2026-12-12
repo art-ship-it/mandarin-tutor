@@ -1,0 +1,15 @@
+Stroke-order graphics data
+
+The graphics.txt file is unmodified data from Make Me a Hanzi, revision
+bddc96d41bef78427ed0e034e9f7e31d71fd1b92. It is derived from Arphic PL
+KaitiM GB and Arphic PL UKai and is distributed under the Arphic Public
+License. The complete license is included as ARPHICPL.TXT.
+
+The stroke-order-index.json file is generated from graphics.txt by
+scripts/build-stroke-order-index.py. It is a modified data file containing
+UTF-8 byte offsets for looking up characters without loading the complete
+dataset. It is provided under the same license as the source graphics data.
+
+The data follows the People's Republic of China stroke order. Regional
+stroke-order variants may differ. The app presents this as a reference and
+does not claim to score handwriting accuracy.
