@@ -16,6 +16,8 @@ The workflow pins Xcode 16.4 on `macos-15`. That toolchain supports the project'
 
 TrollStore is not a viable route for iPadOS 17.7.11: its [upstream supported-version list](https://github.com/opa334/TrollStore#trollstore) ends at iOS 17.0 and excludes 17.0.1 and later.
 
+The [palera1n project](https://github.com/palera1n/palera1n) lists A8–A11 devices, including the 10.5-inch iPad Pro, and iPadOS 15 and later in its supported-device documentation. [Sileo](https://github.com/Sileo/Sileo) is an iOS package manager, and [Procursus](https://github.com/ProcursusTeam/Procursus) provides a modern Apple-platform bootstrap. Those upstream facts establish platform context, not that this app's package is installable.
+
 The app must be packaged specifically for the palera1n rootless environment, then registered with iPadOS so its icon and launch services work. The package also needs a signing strategy that the target jailbreak accepts. Install, launch, in-place update, data preservation, and rollback have not yet been verified on the target hardware; therefore this repository does not claim that a Sileo source or `.deb` is ready.
 
 Do not install an unverified package or add an unverified repository to Sileo. The remaining verification requires the actual iPad, its palera1n/Sileo environment, and a test package built for that environment. No administrator access on the Mac is assumed; builds continue on GitHub-hosted macOS runners.
