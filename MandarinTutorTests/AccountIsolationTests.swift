@@ -368,6 +368,30 @@ final class AccountIsolationTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode([AIHomeworkQuestion].self, from: assignment.payloadJSON), questions)
     }
 
+    func testHomeworkDeadlinesAreSavedWithTheOwningLearner() throws {
+        let mina = try repository.createAccount(name: "Mina", pin: "1234")
+        let leo = try repository.createAccount(name: "Leo", pin: "5678")
+        let dueAt = Date(timeIntervalSince1970: 1_800_000_000)
+
+        let assignment = try learning.createHomework(
+            for: mina.id,
+            title: "Review",
+            category: "vocabulary",
+            instructions: "Review your words.",
+            dueAt: dueAt
+        )
+        _ = try learning.createHomework(
+            for: leo.id,
+            title: "No deadline",
+            category: "vocabulary",
+            instructions: "Review your words."
+        )
+
+        XCTAssertEqual(assignment.dueAt, dueAt)
+        XCTAssertEqual(try learning.homework(for: mina.id).map(\.id), [assignment.id])
+        XCTAssertNil(try learning.homework(for: leo.id).first?.dueAt)
+    }
+
     func testOpenRouterErrorsExplainRateLimitsAndProviderAvailability() {
         let rateLimitMessage = TutorServiceError.providerRejected(statusCode: 429).localizedDescription
         let missingModelMessage = TutorServiceError.providerRejected(statusCode: 404).localizedDescription

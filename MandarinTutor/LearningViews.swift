@@ -509,6 +509,8 @@ struct HomeworkListView: View {
     @State private var activeAssignment: HomeworkAssignment?
     @State private var hasAPIKey = false
     @State private var isGeneratingAIHomework = false
+    @State private var hasHomeworkDeadline = true
+    @State private var homeworkDeadline = Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date()
     @State private var errorMessage: String?
 
     private let keyStore = OpenRouterKeyStore()
@@ -521,6 +523,18 @@ struct HomeworkListView: View {
                     Text("Create a short review from words that are due for this learner. Assignments and results stay in this profile.")
                         .font(TutorType.caption)
                         .foregroundStyle(TutorPalette.mutedInk)
+                    Toggle("Set a homework deadline", isOn: $hasHomeworkDeadline)
+                    if hasHomeworkDeadline {
+                        DatePicker(
+                            "Due date",
+                            selection: $homeworkDeadline,
+                            in: Date()...,
+                            displayedComponents: .date
+                        )
+                        Text("Due reminders follow this learner’s notification settings.")
+                            .font(TutorType.caption)
+                            .foregroundStyle(TutorPalette.mutedInk)
+                    }
                     Button {
                         Task { await generateAIHomework() }
                     } label: {
@@ -742,7 +756,7 @@ struct HomeworkListView: View {
                 title: homework.title,
                 category: "ai-quiz",
                 instructions: homework.instructions,
-                dueAt: Calendar.current.date(byAdding: .day, value: 1, to: Date()),
+                dueAt: hasHomeworkDeadline ? homeworkDeadline : nil,
                 payloadJSON: payload
             )
             errorMessage = nil
@@ -764,7 +778,6 @@ struct HomeworkListView: View {
                     meaning: $0.meaning
                 )
             })
-            let dueAt = Calendar.current.date(byAdding: .day, value: 1, to: Date())
             _ = try learning.createHomework(
                 for: accountID,
                 title: "\(asDictation ? "Mandarin dictation" : "Vocabulary review") · \(selectedItems.count) words",
@@ -772,7 +785,7 @@ struct HomeworkListView: View {
                 instructions: asDictation
                     ? "Listen to each Mandarin word and write the Chinese characters."
                     : "Recall each English meaning before submitting your answer.",
-                dueAt: dueAt,
+                dueAt: hasHomeworkDeadline ? homeworkDeadline : nil,
                 payloadJSON: payload
             )
             refresh()
