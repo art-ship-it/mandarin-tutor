@@ -261,7 +261,13 @@ struct TutorStudyDashboard: View {
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
             case .vocabulary:
-                VocabularyLibraryView(learning: learning, sessions: sessions, accountID: account.id)
+                VocabularyLibraryView(
+                    learning: learning,
+                    sessions: sessions,
+                    accountID: account.id,
+                    speechRate: account.speechRate,
+                    voiceIdentifier: account.mandarinVoiceIdentifier
+                )
                     .presentationDetents([.large])
                     .presentationDragIndicator(.visible)
             case .homework:

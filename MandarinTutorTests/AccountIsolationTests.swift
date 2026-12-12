@@ -201,6 +201,75 @@ final class AccountIsolationTests: XCTestCase {
         XCTAssertFalse(leoMemory.contains("1 vocabulary: 1 recent missed answers"))
     }
 
+    func testEditingVocabularyPreservesReviewStateAndEnforcesAccountScopedUniqueness() throws {
+        let mina = try repository.createAccount(name: "Mina", pin: "1234")
+        let leo = try repository.createAccount(name: "Leo", pin: "5678")
+        let tea = try learning.addVocabulary(
+            for: mina.id,
+            simplified: "茶",
+            pinyin: "chá",
+            meaning: "tea"
+        )
+        _ = try learning.addVocabulary(
+            for: leo.id,
+            simplified: "水",
+            pinyin: "shuǐ",
+            meaning: "water"
+        )
+        try learning.reviewVocabulary(
+            itemID: tea.id,
+            accountID: mina.id,
+            answer: "tea",
+            wasCorrect: true
+        )
+        let originalReviewDate = tea.nextReviewAt
+
+        try learning.updateVocabulary(
+            itemID: tea.id,
+            accountID: mina.id,
+            simplified: "水",
+            pinyin: "shuǐ",
+            meaning: "water",
+            exampleSentence: "我要水。",
+            exampleTranslation: "I would like water.",
+            notes: "Common in restaurants."
+        )
+
+        XCTAssertEqual(tea.simplified, "水")
+        XCTAssertEqual(tea.meaning, "water")
+        XCTAssertEqual(tea.exampleSentence, "我要水。")
+        XCTAssertEqual(tea.notes, "Common in restaurants.")
+        XCTAssertEqual(tea.reviewCount, 1)
+        XCTAssertEqual(tea.correctStreak, 1)
+        XCTAssertEqual(tea.status, VocabularyStatus.learning.rawValue)
+        XCTAssertEqual(tea.nextReviewAt, originalReviewDate)
+
+        _ = try learning.addVocabulary(
+            for: mina.id,
+            simplified: "茶",
+            pinyin: "chá",
+            meaning: "tea"
+        )
+        XCTAssertThrowsError(
+            try learning.updateVocabulary(
+                itemID: tea.id,
+                accountID: mina.id,
+                simplified: "茶",
+                pinyin: "chá",
+                meaning: "tea"
+            )
+        )
+        XCTAssertThrowsError(
+            try learning.updateVocabulary(
+                itemID: tea.id,
+                accountID: leo.id,
+                simplified: "茶水",
+                pinyin: "cháshuǐ",
+                meaning: "tea"
+            )
+        )
+    }
+
     func testHomeworkCompletionPersistsScoreAndUpdatesVocabularyReview() throws {
         let account = try repository.createAccount(name: "Mina", pin: "1234")
         let word = try learning.addVocabulary(

@@ -135,6 +135,47 @@ final class LearningRepository: ObservableObject {
         return item
     }
 
+    @discardableResult
+    func updateVocabulary(
+        itemID: UUID,
+        accountID: UUID,
+        simplified: String,
+        pinyin: String,
+        meaning: String,
+        exampleSentence: String = "",
+        exampleTranslation: String = "",
+        notes: String = ""
+    ) throws -> VocabularyItem {
+        guard let account = try findAccount(accountID),
+              let item = try findVocabulary(itemID, account: account) else {
+            throw LearningError.vocabularyNotFound
+        }
+        let characters = simplified.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanPinyin = pinyin.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanMeaning = meaning.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !characters.isEmpty, !cleanPinyin.isEmpty, !cleanMeaning.isEmpty else {
+            throw LearningError.incompleteVocabulary
+        }
+
+        let duplicateRequest = NSFetchRequest<VocabularyItem>(entityName: "VocabularyItem")
+        duplicateRequest.fetchLimit = 1
+        duplicateRequest.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
+            NSPredicate(format: "account == %@", account),
+            NSPredicate(format: "simplified ==[cd] %@", characters),
+            NSPredicate(format: "id != %@", itemID as NSUUID)
+        ])
+        guard try context.fetch(duplicateRequest).isEmpty else { throw LearningError.duplicateVocabulary }
+
+        item.simplified = characters
+        item.pinyin = cleanPinyin
+        item.meaning = cleanMeaning
+        item.exampleSentence = exampleSentence.trimmingCharacters(in: .whitespacesAndNewlines)
+        item.exampleTranslation = exampleTranslation.trimmingCharacters(in: .whitespacesAndNewlines)
+        item.notes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        try save()
+        return item
+    }
+
     func reviewVocabulary(
         itemID: UUID,
         accountID: UUID,

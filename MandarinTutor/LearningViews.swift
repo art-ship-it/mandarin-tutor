@@ -1,14 +1,19 @@
 import Charts
 import SwiftUI
 
+@MainActor
 struct VocabularyLibraryView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var learning: LearningRepository
     @ObservedObject var sessions: AccountSessionCoordinator
     let accountID: UUID
+    let speechRate: Double
+    let voiceIdentifier: String
 
+    @StateObject private var speech = MandarinSpeechController()
     @State private var vocabulary: [VocabularyItem] = []
     @State private var reviewItems: [VocabularyItem] = []
+    @State private var editingItem: VocabularyItem?
     @State private var selectedStatus = "all"
     @State private var search = ""
     @State private var isAddingWord = false
@@ -21,6 +26,12 @@ struct VocabularyLibraryView: View {
                 if let errorMessage {
                     Section {
                         Text(errorMessage)
+                            .foregroundStyle(TutorPalette.cinnabar)
+                    }
+                }
+                if let speechError = speech.errorMessage {
+                    Section {
+                        Text(speechError)
                             .foregroundStyle(TutorPalette.cinnabar)
                     }
                 }
@@ -91,6 +102,17 @@ struct VocabularyLibraryView: View {
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
             }
+            .sheet(item: $editingItem) { item in
+                AddVocabularySheet(
+                    learning: learning,
+                    accountID: accountID,
+                    item: item
+                ) {
+                    refresh()
+                }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+            }
             .task {
                 refresh()
             }
@@ -99,6 +121,9 @@ struct VocabularyLibraryView: View {
             .onChange(of: learning.changeID) { _, _ in refresh() }
             .onChange(of: sessions.activeAccountID) { _, activeID in
                 if activeID != accountID { dismiss() }
+            }
+            .onDisappear {
+                speech.stopAndReset()
             }
         }
     }
@@ -113,6 +138,22 @@ struct VocabularyLibraryView: View {
                     .font(TutorType.body.weight(.medium))
                     .foregroundStyle(TutorPalette.cinnabar)
                 Spacer()
+                Button {
+                    speech.speakMandarin(item.simplified, rate: speechRate, voiceIdentifier: voiceIdentifier)
+                } label: {
+                    Image(systemName: "speaker.wave.2")
+                        .foregroundStyle(TutorPalette.cinnabar)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Play pronunciation for \(item.simplified)")
+                Button {
+                    editingItem = item
+                } label: {
+                    Image(systemName: "pencil")
+                        .foregroundStyle(TutorPalette.mutedInk)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Edit \(item.simplified)")
                 Text(item.status.capitalized)
                     .font(TutorType.caption)
                     .foregroundStyle(TutorPalette.mutedInk)
@@ -176,7 +217,28 @@ private struct AddVocabularySheet: View {
     @State private var meaning = ""
     @State private var example = ""
     @State private var translation = ""
+    @State private var notes = ""
     @State private var errorMessage: String?
+
+    init(
+        learning: LearningRepository,
+        accountID: UUID,
+        item: VocabularyItem? = nil,
+        onSave: @escaping () -> Void
+    ) {
+        self.learning = learning
+        self.accountID = accountID
+        self.item = item
+        self.onSave = onSave
+        _simplified = State(initialValue: item?.simplified ?? "")
+        _pinyin = State(initialValue: item?.pinyin ?? "")
+        _meaning = State(initialValue: item?.meaning ?? "")
+        _example = State(initialValue: item?.exampleSentence ?? "")
+        _translation = State(initialValue: item?.exampleTranslation ?? "")
+        _notes = State(initialValue: item?.notes ?? "")
+    }
+
+    private let item: VocabularyItem?
 
     var body: some View {
         NavigationStack {
@@ -191,20 +253,24 @@ private struct AddVocabularySheet: View {
                     TextField("Chinese sentence", text: $example)
                     TextField("Translation", text: $translation)
                 }
+                Section("Personal note (optional)") {
+                    TextField("Usage, grammar, or memory cue", text: $notes, axis: .vertical)
+                        .lineLimit(2...4)
+                }
                 if let errorMessage {
                     Text(errorMessage).foregroundStyle(TutorPalette.cinnabar)
                 }
             }
             .scrollContentBackground(.hidden)
             .background(TutorPalette.paper)
-            .navigationTitle("Add vocabulary")
+            .navigationTitle(item == nil ? "Add vocabulary" : "Edit vocabulary")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save", action: save)
+                    Button(item == nil ? "Save" : "Save changes", action: save)
                         .disabled(simplified.isEmpty || pinyin.isEmpty || meaning.isEmpty)
                 }
             }
@@ -213,14 +279,28 @@ private struct AddVocabularySheet: View {
 
     private func save() {
         do {
-            try learning.addVocabulary(
-                for: accountID,
-                simplified: simplified,
-                pinyin: pinyin,
-                meaning: meaning,
-                exampleSentence: example,
-                exampleTranslation: translation
-            )
+            if let item {
+                try learning.updateVocabulary(
+                    itemID: item.id,
+                    accountID: accountID,
+                    simplified: simplified,
+                    pinyin: pinyin,
+                    meaning: meaning,
+                    exampleSentence: example,
+                    exampleTranslation: translation,
+                    notes: notes
+                )
+            } else {
+                try learning.addVocabulary(
+                    for: accountID,
+                    simplified: simplified,
+                    pinyin: pinyin,
+                    meaning: meaning,
+                    exampleSentence: example,
+                    exampleTranslation: translation,
+                    notes: notes
+                )
+            }
             onSave()
             dismiss()
         } catch {
