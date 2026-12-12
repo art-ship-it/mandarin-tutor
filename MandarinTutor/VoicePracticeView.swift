@@ -587,12 +587,16 @@ final class MandarinSpeechController: NSObject, ObservableObject, AVSpeechSynthe
         deactivateAudioSession()
     }
 
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        isSpeaking = false
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        Task { @MainActor [weak self] in
+            self?.isSpeaking = false
+        }
     }
 
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        isSpeaking = false
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        Task { @MainActor [weak self] in
+            self?.isSpeaking = false
+        }
     }
 
     private func requestPermissions() async -> Bool {
@@ -609,13 +613,17 @@ final class MandarinSpeechController: NSObject, ObservableObject, AVSpeechSynthe
             return false
         }
 
-        let audioSession = AVAudioSession.sharedInstance()
-        if audioSession.recordPermission == .undetermined {
-            await withCheckedContinuation { continuation in
-                audioSession.requestRecordPermission { granted in continuation.resume(returning: granted) }
+        let microphoneGranted: Bool
+        if AVAudioApplication.shared.recordPermission == .undetermined {
+            microphoneGranted = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                AVAudioApplication.requestRecordPermission { granted in
+                    continuation.resume(returning: granted)
+                }
             }
+        } else {
+            microphoneGranted = AVAudioApplication.shared.recordPermission == .granted
         }
-        guard audioSession.recordPermission == .granted else {
+        guard microphoneGranted else {
             errorMessage = "Allow microphone access in Settings to use voice practice."
             return false
         }
