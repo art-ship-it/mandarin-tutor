@@ -1,0 +1,966 @@
+import Charts
+import SwiftUI
+
+struct VocabularyLibraryView: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var learning: LearningRepository
+    @ObservedObject var sessions: AccountSessionCoordinator
+    let accountID: UUID
+
+    @State private var vocabulary: [VocabularyItem] = []
+    @State private var reviewItems: [VocabularyItem] = []
+    @State private var selectedStatus = "all"
+    @State private var search = ""
+    @State private var isAddingWord = false
+    @State private var isReviewing = false
+    @State private var errorMessage: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let errorMessage {
+                    Section {
+                        Text(errorMessage)
+                            .foregroundStyle(TutorPalette.cinnabar)
+                    }
+                }
+
+                Section {
+                    Picker("Learning status", selection: $selectedStatus) {
+                        Text("All").tag("all")
+                        ForEach(VocabularyStatus.allCases) { status in
+                            Text(status.title).tag(status.rawValue)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
+
+                Section {
+                    if vocabulary.isEmpty {
+                        ContentUnavailableView(
+                            "No matching vocabulary",
+                            systemImage: "character.book.closed",
+                            description: Text("Add a word you want to remember, or change the search and status filters.")
+                        )
+                        .listRowBackground(Color.clear)
+                    } else {
+                        ForEach(vocabulary, id: \.id) { item in
+                            vocabularyRow(item)
+                        }
+                    }
+                } header: {
+                    Text("\(vocabulary.count) words")
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(TutorPalette.paper)
+            .searchable(text: $search, prompt: "Search characters, pinyin, meaning")
+            .navigationTitle("Vocabulary")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
+                }
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button {
+                        isAddingWord = true
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .accessibilityLabel("Add vocabulary")
+                    Button {
+                        prepareReview()
+                    } label: {
+                        Image(systemName: "rectangle.stack.badge.play")
+                    }
+                    .disabled(reviewItems.isEmpty)
+                    .accessibilityLabel("Practice due vocabulary")
+                }
+            }
+            .sheet(isPresented: $isAddingWord) {
+                AddVocabularySheet(learning: learning, accountID: accountID) {
+                    refresh()
+                }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+            }
+            .sheet(isPresented: $isReviewing) {
+                VocabularyReviewView(items: reviewItems, learning: learning, accountID: accountID) {
+                    refresh()
+                }
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+            }
+            .task {
+                refresh()
+            }
+            .onChange(of: selectedStatus) { _, _ in refresh() }
+            .onChange(of: search) { _, _ in refresh() }
+            .onChange(of: learning.changeID) { _, _ in refresh() }
+            .onChange(of: sessions.activeAccountID) { _, activeID in
+                if activeID != accountID { dismiss() }
+            }
+        }
+    }
+
+    private func vocabularyRow(_ item: VocabularyItem) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(item.simplified)
+                    .font(.system(size: 27, design: .serif))
+                    .foregroundStyle(TutorPalette.ink)
+                Text(item.pinyin)
+                    .font(TutorType.body.weight(.medium))
+                    .foregroundStyle(TutorPalette.cinnabar)
+                Spacer()
+                Text(item.status.capitalized)
+                    .font(TutorType.caption)
+                    .foregroundStyle(TutorPalette.mutedInk)
+            }
+            Text(item.meaning)
+                .font(TutorType.body)
+                .foregroundStyle(TutorPalette.ink)
+            if !item.exampleSentence.isEmpty {
+                Text("\(item.exampleSentence) · \(item.exampleTranslation)")
+                    .font(TutorType.caption)
+                    .foregroundStyle(TutorPalette.mutedInk)
+            }
+            Text("Review \(item.nextReviewAt, style: .relative)")
+                .font(TutorType.caption)
+                .foregroundStyle(TutorPalette.mutedInk)
+        }
+        .padding(.vertical, 7)
+        .listRowBackground(TutorPalette.card)
+    }
+
+    private func refresh() {
+        do {
+            let status = selectedStatus == "all" ? nil : VocabularyStatus(rawValue: selectedStatus)
+            vocabulary = try learning.vocabulary(for: accountID, status: status, search: search)
+            reviewItems = try learning.dueVocabulary(for: accountID)
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func prepareReview() {
+        do {
+            reviewItems = try learning.dueVocabulary(for: accountID)
+            isReviewing = !reviewItems.isEmpty
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
+private extension VocabularyStatus {
+    var title: String {
+        switch self {
+        case .new: return "New"
+        case .learning: return "Learning"
+        case .difficult: return "Difficult"
+        case .mastered: return "Mastered"
+        }
+    }
+}
+
+private struct AddVocabularySheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let learning: LearningRepository
+    let accountID: UUID
+    let onSave: () -> Void
+
+    @State private var simplified = ""
+    @State private var pinyin = ""
+    @State private var meaning = ""
+    @State private var example = ""
+    @State private var translation = ""
+    @State private var errorMessage: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Word") {
+                    TextField("Chinese characters", text: $simplified)
+                    TextField("Pinyin with tone marks", text: $pinyin)
+                        .textInputAutocapitalization(.never)
+                    TextField("English meaning", text: $meaning)
+                }
+                Section("Example (optional)") {
+                    TextField("Chinese sentence", text: $example)
+                    TextField("Translation", text: $translation)
+                }
+                if let errorMessage {
+                    Text(errorMessage).foregroundStyle(TutorPalette.cinnabar)
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(TutorPalette.paper)
+            .navigationTitle("Add vocabulary")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save", action: save)
+                        .disabled(simplified.isEmpty || pinyin.isEmpty || meaning.isEmpty)
+                }
+            }
+        }
+    }
+
+    private func save() {
+        do {
+            try learning.addVocabulary(
+                for: accountID,
+                simplified: simplified,
+                pinyin: pinyin,
+                meaning: meaning,
+                exampleSentence: example,
+                exampleTranslation: translation
+            )
+            onSave()
+            dismiss()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
+private struct VocabularyReviewView: View {
+    @Environment(\.dismiss) private var dismiss
+    let items: [VocabularyItem]
+    let learning: LearningRepository
+    let accountID: UUID
+    let onComplete: () -> Void
+
+    @State private var index = 0
+    @State private var isRevealed = false
+    @State private var completedCount = 0
+    @State private var errorMessage: String?
+
+    private var isComplete: Bool { index >= items.count }
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 20) {
+                if isComplete {
+                    ContentUnavailableView(
+                        "Review complete",
+                        systemImage: "checkmark.seal",
+                        description: Text("\(completedCount) words reviewed. Your next review dates have been updated.")
+                    )
+                } else {
+                    Text("WORD \(index + 1) OF \(items.count)")
+                        .font(TutorType.caption)
+                        .tracking(1.3)
+                        .foregroundStyle(TutorPalette.cinnabar)
+                    VStack(spacing: 12) {
+                        Text(items[index].simplified)
+                            .font(.system(size: 58, weight: .regular, design: .serif))
+                            .foregroundStyle(TutorPalette.ink)
+                        Text(items[index].pinyin)
+                            .font(TutorType.title)
+                            .foregroundStyle(TutorPalette.cinnabar)
+                        if isRevealed {
+                            Text(items[index].meaning)
+                                .font(TutorType.body)
+                                .foregroundStyle(TutorPalette.ink)
+                        } else {
+                            Text("Recall the meaning before revealing it.")
+                                .font(TutorType.caption)
+                                .foregroundStyle(TutorPalette.mutedInk)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 240)
+                    .paperCard()
+
+                    if isRevealed {
+                        HStack(spacing: 12) {
+                            gradeButton("Need more practice", correct: false)
+                            gradeButton("I knew it", correct: true)
+                        }
+                    } else {
+                        Button("Reveal meaning") { isRevealed = true }
+                            .font(TutorType.body.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(14)
+                            .background(TutorPalette.cinnabar, in: RoundedRectangle(cornerRadius: 12))
+                    }
+                    if let errorMessage {
+                        Text(errorMessage)
+                            .font(TutorType.caption)
+                            .foregroundStyle(TutorPalette.cinnabar)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(24)
+            .background(TutorPalette.paper.ignoresSafeArea())
+            .navigationTitle("Spaced review")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") {
+                        onComplete()
+                        dismiss()
+                    }
+                }
+            }
+        }
+    }
+
+    private func gradeButton(_ title: String, correct: Bool) -> some View {
+        Button(title) {
+            do {
+                try learning.reviewVocabulary(
+                    itemID: items[index].id,
+                    accountID: accountID,
+                    answer: correct ? items[index].meaning : "",
+                    wasCorrect: correct
+                )
+                if correct { completedCount += 1 }
+                index += 1
+                isRevealed = false
+                errorMessage = nil
+                if isComplete { onComplete() }
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+        .font(TutorType.caption.weight(.semibold))
+        .foregroundStyle(correct ? .white : TutorPalette.ink)
+        .frame(maxWidth: .infinity)
+        .padding(13)
+        .background(correct ? TutorPalette.cinnabar : TutorPalette.card, in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+struct HomeworkListView: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var learning: LearningRepository
+    @ObservedObject var sessions: AccountSessionCoordinator
+    @ObservedObject var accounts: AccountRepository
+    let accountID: UUID
+
+    @State private var assignments: [HomeworkAssignment] = []
+    @State private var dueItems: [VocabularyItem] = []
+    @State private var activeAssignment: HomeworkAssignment?
+    @State private var errorMessage: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text("Create a short review from words that are due for this learner. Assignments and results stay in this profile.")
+                        .font(TutorType.caption)
+                        .foregroundStyle(TutorPalette.mutedInk)
+                    Button {
+                        createReviewAssignment()
+                    } label: {
+                        Label("Prepare due-word homework · \(min(dueItems.count, 10)) words", systemImage: "sparkles")
+                    }
+                    .disabled(dueItems.isEmpty)
+                    Button {
+                        createReviewAssignment(asDictation: true)
+                    } label: {
+                        Label("Prepare spoken dictation · \(min(dueItems.count, 10)) words", systemImage: "speaker.wave.2")
+                    }
+                    .disabled(dueItems.isEmpty)
+                } header: {
+                    Text("Personalised review")
+                }
+
+                if let errorMessage {
+                    Section {
+                        Text(errorMessage).foregroundStyle(TutorPalette.cinnabar)
+                    }
+                }
+
+                Section("Assignments") {
+                    if assignments.isEmpty {
+                        ContentUnavailableView(
+                            "No homework yet",
+                            systemImage: "checklist",
+                            description: Text("Add vocabulary to build a review assignment.")
+                        )
+                        .listRowBackground(Color.clear)
+                    }
+                    ForEach(assignments, id: \.id) { assignment in
+                        Button {
+                            activeAssignment = assignment
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Text(assignment.title)
+                                        .font(TutorType.body.weight(.medium))
+                                        .foregroundStyle(TutorPalette.ink)
+                                    Text(assignment.status == "completed"
+                                         ? "Completed · \(Int(assignment.score * 100))%"
+                                         : "\(assignment.category.capitalized) · \(assignment.instructions)")
+                                        .font(TutorType.caption)
+                                        .foregroundStyle(TutorPalette.mutedInk)
+                                        .lineLimit(2)
+                                }
+                                Spacer()
+                                Image(systemName: assignment.status == "completed" ? "checkmark.circle" : "arrow.right")
+                                    .foregroundStyle(TutorPalette.cinnabar)
+                            }
+                        }
+                        .disabled(assignment.status == "completed")
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(TutorPalette.paper)
+            .navigationTitle("Homework")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .sheet(item: $activeAssignment) { assignment in
+                if assignment.category == "dictation" {
+                    if let account = accounts.accounts.first(where: { $0.id == accountID }) {
+                        DictationHomeworkView(
+                            assignment: assignment,
+                            learning: learning,
+                            accountID: accountID,
+                            speechRate: account.speechRate,
+                            voiceIdentifier: account.mandarinVoiceIdentifier
+                        ) {
+                            refresh()
+                        }
+                        .presentationDetents([.large])
+                        .presentationDragIndicator(.visible)
+                    } else {
+                        ContentUnavailableView(
+                            "Profile unavailable",
+                            systemImage: "person.crop.circle.badge.questionmark",
+                            description: Text("This assignment cannot be opened without its profile.")
+                        )
+                    }
+                } else {
+                    VocabularyHomeworkView(assignment: assignment, learning: learning, accountID: accountID) {
+                        refresh()
+                    }
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
+                }
+            }
+            .task {
+                refresh()
+            }
+            .onChange(of: learning.changeID) { _, _ in refresh() }
+            .onChange(of: sessions.activeAccountID) { _, activeID in
+                if activeID != accountID { dismiss() }
+            }
+        }
+    }
+
+    private func refresh() {
+        do {
+            assignments = try learning.homework(for: accountID)
+            dueItems = try learning.dueVocabulary(for: accountID)
+            errorMessage = nil
+            guard let account = accounts.accounts.first(where: { $0.id == accountID }) else { return }
+            let enabled = account.remindersEnabled
+            let hour = Int(account.reminderHour)
+            let minute = Int(account.reminderMinute)
+            let currentAssignments = assignments
+            Task {
+                do {
+                    let result = try await StudyReminderScheduler.shared.synchronize(
+                        accountID: accountID,
+                        enabled: enabled,
+                        hour: hour,
+                        minute: minute,
+                        assignments: currentAssignments
+                    )
+                    if result.homeworkSkipped > 0 {
+                        errorMessage = "Some homework reminders could not be scheduled because iPadOS reached its notification limit."
+                    }
+                } catch {
+                    errorMessage = "Could not update local reminders: \(error.localizedDescription)"
+                }
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func createReviewAssignment(asDictation: Bool = false) {
+        do {
+            let selectedItems = Array(dueItems.prefix(10))
+            let payload = try JSONEncoder().encode(selectedItems.map {
+                HomeworkVocabularyWord(
+                    id: $0.id,
+                    simplified: $0.simplified,
+                    pinyin: $0.pinyin,
+                    meaning: $0.meaning
+                )
+            })
+            let dueAt = Calendar.current.date(byAdding: .day, value: 1, to: Date())
+            _ = try learning.createHomework(
+                for: accountID,
+                title: "\(asDictation ? "Mandarin dictation" : "Vocabulary review") · \(selectedItems.count) words",
+                category: asDictation ? "dictation" : "vocabulary",
+                instructions: asDictation
+                    ? "Listen to each Mandarin word and write the Chinese characters."
+                    : "Recall each English meaning before submitting your answer.",
+                dueAt: dueAt,
+                payloadJSON: payload
+            )
+            refresh()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
+private struct VocabularyHomeworkView: View {
+    @Environment(\.dismiss) private var dismiss
+    let assignment: HomeworkAssignment
+    let learning: LearningRepository
+    let accountID: UUID
+    let onComplete: () -> Void
+
+    @State private var words: [HomeworkVocabularyWord] = []
+    @State private var answers: [HomeworkVocabularyAnswer] = []
+    @State private var index = 0
+    @State private var answer = ""
+    @State private var correctCount = 0
+    @State private var errorMessage: String?
+    @State private var isFinished = false
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 20) {
+                if isFinished {
+                    ContentUnavailableView(
+                        "Assignment complete",
+                        systemImage: "checkmark.seal",
+                        description: Text("You scored \(correctCount) out of \(words.count). Your vocabulary schedule has been updated.")
+                    )
+                } else if words.isEmpty {
+                    ContentUnavailableView(
+                        "Assignment unavailable",
+                        systemImage: "exclamationmark.triangle",
+                        description: Text(errorMessage ?? "The assignment did not contain a readable exercise.")
+                    )
+                } else {
+                    Text("WORD \(index + 1) OF \(words.count)")
+                        .font(TutorType.caption)
+                        .tracking(1.2)
+                        .foregroundStyle(TutorPalette.cinnabar)
+                    VStack(spacing: 10) {
+                        Text(words[index].simplified)
+                            .font(.system(size: 58, design: .serif))
+                            .foregroundStyle(TutorPalette.ink)
+                        Text(words[index].pinyin)
+                            .font(TutorType.title)
+                            .foregroundStyle(TutorPalette.cinnabar)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 200)
+                    .paperCard()
+                    TextField("Write the English meaning", text: $answer)
+                        .font(TutorType.body)
+                        .padding(14)
+                        .background(TutorPalette.card, in: RoundedRectangle(cornerRadius: 12))
+                    if let errorMessage {
+                        Text(errorMessage)
+                            .font(TutorType.caption)
+                            .foregroundStyle(TutorPalette.cinnabar)
+                    }
+                    Button(index == words.count - 1 ? "Finish assignment" : "Check and continue") {
+                        submitAnswer()
+                    }
+                    .disabled(answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .font(TutorType.body.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(14)
+                    .background(TutorPalette.cinnabar, in: RoundedRectangle(cornerRadius: 12))
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(24)
+            .background(TutorPalette.paper.ignoresSafeArea())
+            .navigationTitle(assignment.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { dismiss() }
+                }
+            }
+            .task {
+                decodeAssignment()
+            }
+        }
+    }
+
+    private func decodeAssignment() {
+        do {
+            words = try JSONDecoder().decode([HomeworkVocabularyWord].self, from: assignment.payloadJSON)
+            guard !words.isEmpty else { errorMessage = "This assignment has no vocabulary items."; return }
+            errorMessage = nil
+        } catch {
+            errorMessage = "The saved assignment could not be opened: \(error.localizedDescription)"
+        }
+    }
+
+    private func submitAnswer() {
+        guard words.indices.contains(index) else { return }
+        let word = words[index]
+        let normalizedAnswer = normalize(answer)
+        let acceptedMeanings = word.meaning
+            .components(separatedBy: CharacterSet(charactersIn: ";,"))
+            .map(normalize)
+        let isCorrect = acceptedMeanings.contains(normalizedAnswer)
+
+        let updatedAnswers = answers + [
+            HomeworkVocabularyAnswer(itemID: word.id, answer: answer, isCorrect: isCorrect)
+        ]
+        if index == words.count - 1 {
+            do {
+                try learning.completeVocabularyHomework(
+                    assignmentID: assignment.id,
+                    accountID: accountID,
+                    answers: updatedAnswers
+                )
+                answers = updatedAnswers
+                correctCount = updatedAnswers.filter(\.isCorrect).count
+                isFinished = true
+                answer = ""
+                onComplete()
+                return
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            return
+        }
+
+        answers = updatedAnswers
+        if isCorrect { correctCount += 1 }
+        answer = ""
+        index += 1
+        errorMessage = nil
+    }
+
+    private func normalize(_ value: String) -> String {
+        value
+            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US"))
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+}
+
+private struct DictationHomeworkView: View {
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var speech = MandarinSpeechController()
+
+    let assignment: HomeworkAssignment
+    let learning: LearningRepository
+    let accountID: UUID
+    let speechRate: Double
+    let voiceIdentifier: String
+    let onComplete: () -> Void
+
+    @State private var words: [HomeworkVocabularyWord] = []
+    @State private var answers: [DictationAnswer] = []
+    @State private var index = 0
+    @State private var answer = ""
+    @State private var checkedCorrect: Bool?
+    @State private var errorMessage: String?
+    @State private var correctCount = 0
+    @State private var isFinished = false
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 18) {
+                if isFinished {
+                    ContentUnavailableView(
+                        "Dictation complete",
+                        systemImage: "checkmark.seal",
+                        description: Text("You wrote \(correctCount) of \(words.count) words correctly. The results are saved to this profile.")
+                    )
+                } else if words.isEmpty {
+                    ContentUnavailableView(
+                        "Dictation unavailable",
+                        systemImage: "exclamationmark.triangle",
+                        description: Text(errorMessage ?? "The assignment did not contain a readable exercise.")
+                    )
+                } else {
+                    Text("WORD \(index + 1) OF \(words.count)")
+                        .font(TutorType.caption)
+                        .tracking(1.2)
+                        .foregroundStyle(TutorPalette.cinnabar)
+
+                    VStack(spacing: 14) {
+                        Image(systemName: speech.isSpeaking ? "waveform" : "speaker.wave.2")
+                            .font(.system(size: 36, weight: .light))
+                            .foregroundStyle(TutorPalette.cinnabar)
+                            .symbolEffect(.variableColor.iterative, isActive: speech.isSpeaking)
+                        Text(checkedCorrect == nil ? "Listen, then write the characters" : "Your answer")
+                            .font(TutorType.body)
+                            .foregroundStyle(TutorPalette.mutedInk)
+                        if let checkedCorrect {
+                            Text(answer.isEmpty ? "—" : answer)
+                                .font(.system(size: 36, design: .serif))
+                                .foregroundStyle(TutorPalette.ink)
+                            if checkedCorrect {
+                                Label("Correct", systemImage: "checkmark.circle.fill")
+                                    .foregroundStyle(TutorPalette.success)
+                            } else {
+                                VStack(spacing: 6) {
+                                    Text("Correct characters: \(words[index].simplified)")
+                                        .font(.system(size: 30, design: .serif))
+                                        .foregroundStyle(TutorPalette.cinnabar)
+                                    Text("\(words[index].pinyin) · \(words[index].meaning)")
+                                        .font(TutorType.caption)
+                                        .foregroundStyle(TutorPalette.mutedInk)
+                                    Text("Review the characters shown above and try them again in a later session.")
+                                        .font(TutorType.caption)
+                                        .foregroundStyle(TutorPalette.mutedInk)
+                                        .multilineTextAlignment(.center)
+                                }
+                            }
+                        } else {
+                            Button {
+                                speech.speakMandarin(
+                                    words[index].simplified,
+                                    rate: speechRate,
+                                    voiceIdentifier: voiceIdentifier
+                                )
+                            } label: {
+                                Label("Play dictation", systemImage: "play.circle.fill")
+                                    .font(TutorType.body.weight(.semibold))
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(TutorPalette.cinnabar)
+                            .accessibilityHint("Plays the Mandarin word without showing its written answer.")
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 230)
+                    .paperCard()
+
+                    if checkedCorrect == nil {
+                        TextField("Write Chinese characters", text: $answer)
+                            .font(TutorType.body)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .padding(14)
+                            .background(TutorPalette.card, in: RoundedRectangle(cornerRadius: 12))
+                    }
+
+                    if let errorMessage {
+                        Text(errorMessage)
+                            .font(TutorType.caption)
+                            .foregroundStyle(TutorPalette.cinnabar)
+                    }
+                    if let speechError = speech.errorMessage {
+                        Text(speechError)
+                            .font(TutorType.caption)
+                            .foregroundStyle(TutorPalette.cinnabar)
+                    }
+
+                    Button(checkedCorrect == nil ? "Check answer" : index == words.count - 1 ? "Finish dictation" : "Next word") {
+                        advanceOrCheck()
+                    }
+                    .disabled(checkedCorrect == nil && answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .font(TutorType.body.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(14)
+                    .background(TutorPalette.cinnabar, in: RoundedRectangle(cornerRadius: 12))
+                }
+
+                Spacer(minLength: 0)
+            }
+            .padding(24)
+            .background(TutorPalette.paper.ignoresSafeArea())
+            .navigationTitle(assignment.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(isFinished ? "Done" : "Close") { dismiss() }
+                }
+            }
+            .task {
+                decodeAssignment()
+            }
+            .onDisappear {
+                speech.stopAndReset()
+            }
+        }
+    }
+
+    private func decodeAssignment() {
+        do {
+            words = try JSONDecoder().decode([HomeworkVocabularyWord].self, from: assignment.payloadJSON)
+            guard !words.isEmpty else { errorMessage = "This assignment has no vocabulary items."; return }
+            errorMessage = nil
+        } catch {
+            errorMessage = "The saved assignment could not be opened: \(error.localizedDescription)"
+        }
+    }
+
+    private func advanceOrCheck() {
+        guard words.indices.contains(index) else { return }
+        if checkedCorrect == nil {
+            let normalizedAnswer = answer.filter { !$0.isWhitespace }
+            checkedCorrect = normalizedAnswer == words[index].simplified
+            speech.stopSpeaking()
+            return
+        }
+
+        let currentAnswer = DictationAnswer(itemID: words[index].id, answer: answer)
+        let updatedAnswers = answers + [currentAnswer]
+        if index == words.count - 1 {
+            do {
+                correctCount = try learning.completeDictationHomework(
+                    assignmentID: assignment.id,
+                    accountID: accountID,
+                    answers: updatedAnswers
+                )
+                answers = updatedAnswers
+                isFinished = true
+                onComplete()
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            return
+        }
+
+        if checkedCorrect == true { correctCount += 1 }
+        answers = updatedAnswers
+        index += 1
+        answer = ""
+        checkedCorrect = nil
+        errorMessage = nil
+    }
+}
+
+struct LearningProgressView: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var learning: LearningRepository
+    @ObservedObject var sessions: AccountSessionCoordinator
+    let accountID: UUID
+
+    @State private var statistics: LearningStatistics?
+    @State private var activity: [DailyActivity] = []
+    @State private var errorMessage: String?
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    if let errorMessage {
+                        Text(errorMessage)
+                            .foregroundStyle(TutorPalette.cinnabar)
+                    }
+                    if let statistics {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
+                            metric("Vocabulary", value: "\(statistics.vocabularyCount)", detail: "personal words")
+                            metric("Mastered", value: "\(statistics.masteredCount)", detail: "four successful reviews")
+                            metric("Due today", value: "\(statistics.dueCount)", detail: "scheduled for review")
+                            metric("Learning streak", value: "\(statistics.learningStreak)", detail: "consecutive active days")
+                            metric(
+                                "Homework",
+                                value: "\(statistics.homeworkCompleted)/\(statistics.homeworkTotal)",
+                                detail: "assignments completed"
+                            )
+                            metric(
+                                "Character writing",
+                                value: "\(statistics.writingPracticeCount)",
+                                detail: "saved practice drawings"
+                            )
+                            metric(
+                                "Recent accuracy",
+                                value: statistics.recentAccuracy.map { "\(Int($0 * 100))%" } ?? "—",
+                                detail: statistics.recentAccuracy == nil ? "no attempts recorded" : "last 20 attempts"
+                            )
+                        }
+
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Practice activity")
+                                .font(TutorType.title)
+                                .foregroundStyle(TutorPalette.ink)
+                            if activity.allSatisfy({ $0.activityCount == 0 }) {
+                                Text("Your activity chart will fill with real attempts as you study.")
+                                    .font(TutorType.caption)
+                                    .foregroundStyle(TutorPalette.mutedInk)
+                            }
+                            Chart(activity) { day in
+                                BarMark(
+                                    x: .value("Day", day.date, unit: .day),
+                                    y: .value("Recorded activities", day.activityCount)
+                                )
+                                .foregroundStyle(TutorPalette.cinnabar.gradient)
+                                .cornerRadius(4)
+                            }
+                            .chartYAxis {
+                                AxisMarks(position: .leading)
+                            }
+                            .frame(height: 190)
+                        }
+                        .paperCard()
+                    } else if errorMessage == nil {
+                        ProgressView("Loading learning history…")
+                            .tint(TutorPalette.cinnabar)
+                    }
+                }
+                .frame(maxWidth: 850, alignment: .leading)
+                .padding(24)
+                .frame(maxWidth: .infinity)
+            }
+            .background(TutorPalette.paper.ignoresSafeArea())
+            .navigationTitle("Your progress")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .task {
+                refresh()
+            }
+            .onChange(of: learning.changeID) { _, _ in refresh() }
+            .onChange(of: sessions.activeAccountID) { _, activeID in
+                if activeID != accountID { dismiss() }
+            }
+        }
+    }
+
+    private func metric(_ title: String, value: String, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(title.uppercased())
+                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                .tracking(0.7)
+                .foregroundStyle(TutorPalette.cinnabar)
+            Text(value)
+                .font(TutorType.title)
+                .foregroundStyle(TutorPalette.ink)
+            Text(detail)
+                .font(TutorType.caption)
+                .foregroundStyle(TutorPalette.mutedInk)
+        }
+        .frame(maxWidth: .infinity, minHeight: 118, alignment: .leading)
+        .paperCard()
+    }
+
+    private func refresh() {
+        do {
+            statistics = try learning.statistics(for: accountID)
+            activity = try learning.activity(for: accountID, days: 7)
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}

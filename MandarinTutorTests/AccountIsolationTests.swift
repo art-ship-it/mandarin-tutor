@@ -1,0 +1,453 @@
+import CoreData
+import XCTest
+@testable import MandarinTutor
+
+@MainActor
+final class AccountIsolationTests: XCTestCase {
+    private var persistence: PersistenceController!
+    private var repository: AccountRepository!
+    private var learning: LearningRepository!
+
+    override func setUpWithError() throws {
+        persistence = try PersistenceController(inMemory: true)
+        repository = AccountRepository(context: persistence.viewContext)
+        learning = LearningRepository(context: persistence.viewContext)
+    }
+
+    override func tearDownWithError() throws {
+        repository = nil
+        learning = nil
+        persistence = nil
+    }
+
+    func testPINAuthenticationPersistsPerAccount() throws {
+        let account = try repository.createAccount(name: "Mina", pin: "1234")
+
+        XCTAssertTrue(try repository.authenticate(accountID: account.id, pin: "1234"))
+        XCTAssertFalse(try repository.authenticate(accountID: account.id, pin: "4321"))
+
+        try repository.reload()
+        XCTAssertTrue(try repository.authenticate(accountID: account.id, pin: "1234"))
+    }
+
+    func testUpdatingProfileChangesItsPINWithoutAffectingOtherAccounts() throws {
+        let mina = try repository.createAccount(name: "Mina", pin: "1234")
+        let leo = try repository.createAccount(name: "Leo", pin: "5678")
+
+        let updated = try repository.updateAccount(mina.id, name: "Mina Lin", newPIN: "2468")
+
+        XCTAssertEqual(updated.displayName, "Mina Lin")
+        XCTAssertFalse(try repository.authenticate(accountID: mina.id, pin: "1234"))
+        XCTAssertTrue(try repository.authenticate(accountID: mina.id, pin: "2468"))
+        XCTAssertTrue(try repository.authenticate(accountID: leo.id, pin: "5678"))
+    }
+
+    func testReminderPreferencesPersistIndependentlyForEachProfile() throws {
+        let mina = try repository.createAccount(name: "Mina", pin: "1234")
+        let leo = try repository.createAccount(name: "Leo", pin: "5678")
+
+        try repository.updateReminderSettings(accountID: mina.id, enabled: true, hour: 20, minute: 35)
+        try repository.reload()
+
+        let savedMina = try XCTUnwrap(repository.accounts.first(where: { $0.id == mina.id }))
+        let savedLeo = try XCTUnwrap(repository.accounts.first(where: { $0.id == leo.id }))
+        XCTAssertTrue(savedMina.remindersEnabled)
+        XCTAssertEqual(savedMina.reminderHour, 20)
+        XCTAssertEqual(savedMina.reminderMinute, 35)
+        XCTAssertFalse(savedLeo.remindersEnabled)
+        XCTAssertEqual(savedLeo.reminderHour, 19)
+        XCTAssertThrowsError(
+            try repository.updateReminderSettings(accountID: mina.id, enabled: true, hour: 24, minute: 0)
+        )
+    }
+
+    func testSessionFetchIsScopedToItsOwner() throws {
+        let mina = try repository.createAccount(name: "Mina", pin: "1234")
+        let leo = try repository.createAccount(name: "Leo", pin: "5678")
+        let minaSession = try repository.createSession(for: mina.id)
+        _ = try repository.createSession(for: leo.id)
+
+        XCTAssertEqual(try repository.sessions(for: mina.id).map(\.id), [minaSession.id])
+        XCTAssertEqual(try repository.sessions(for: leo.id).count, 1)
+    }
+
+    func testDeletingAccountCascadesToItsSessions() throws {
+        let account = try repository.createAccount(name: "Mina", pin: "1234")
+        let session = try repository.createSession(for: account.id)
+        _ = try repository.createMessage(
+            in: session.id,
+            for: account.id,
+            role: "user",
+            content: "How do I say hello?"
+        )
+
+        try repository.deleteAccount(account.id)
+
+        let request = NSFetchRequest<TutorSession>(entityName: "TutorSession")
+        XCTAssertTrue(try persistence.viewContext.fetch(request).isEmpty)
+        let messageRequest = NSFetchRequest<TutorMessage>(entityName: "TutorMessage")
+        XCTAssertTrue(try persistence.viewContext.fetch(messageRequest).isEmpty)
+        XCTAssertTrue(repository.accounts.isEmpty)
+    }
+
+    func testProfileExportContainsOnlyThatAccountsDataAndOmitsCredentials() throws {
+        let mina = try repository.createAccount(name: "Mina", pin: "1234")
+        let leo = try repository.createAccount(name: "Leo", pin: "5678")
+        let minaWord = try learning.addVocabulary(
+            for: mina.id,
+            simplified: "茶",
+            pinyin: "chá",
+            meaning: "tea"
+        )
+        _ = try learning.addVocabulary(for: leo.id, simplified: "水", pinyin: "shuǐ", meaning: "water")
+        let session = try repository.createSession(for: mina.id, title: "First lesson")
+        _ = try repository.createMessage(in: session.id, for: mina.id, role: "user", content: "How do I say tea?")
+        _ = try repository.createMessage(in: session.id, for: mina.id, role: "assistant", content: "茶")
+        _ = try learning.createHomework(
+            for: mina.id,
+            title: "Tea dictation",
+            category: "dictation",
+            instructions: "Listen and write.",
+            payloadJSON: try JSONEncoder().encode([
+                HomeworkVocabularyWord(id: minaWord.id, simplified: "茶", pinyin: "chá", meaning: "tea")
+            ])
+        )
+        try learning.reviewVocabulary(itemID: minaWord.id, accountID: mina.id, answer: "tea", wasCorrect: true)
+        let drawing = Data([0, 1, 2, 255])
+        _ = try learning.saveWritingPractice(
+            for: mina.id,
+            character: "茶",
+            pinyin: "chá",
+            meaning: "tea",
+            drawingData: drawing
+        )
+
+        let fileURL = try repository.exportFile(for: mina.id)
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+        let exportedData = try Data(contentsOf: fileURL)
+        let json = try XCTUnwrap(String(data: exportedData, encoding: .utf8))
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let export = try decoder.decode(AccountDataExport.self, from: exportedData)
+
+        XCTAssertEqual(export.schemaVersion, 1)
+        XCTAssertEqual(export.profile.displayName, "Mina")
+        XCTAssertEqual(export.conversations.count, 1)
+        XCTAssertEqual(export.conversations.first?.messages.count, 2)
+        XCTAssertEqual(export.vocabulary.map(\.simplified), ["茶"])
+        XCTAssertEqual(export.homework.count, 1)
+        XCTAssertEqual(export.studyAttempts.count, 1)
+        XCTAssertEqual(export.characterPractices.first?.drawingData, drawing)
+        XCTAssertFalse(json.contains("pinSalt"))
+        XCTAssertFalse(json.contains("pinDigest"))
+        XCTAssertFalse(json.contains("apiKey"))
+        XCTAssertFalse(json.contains("Leo"))
+        XCTAssertFalse(json.contains("水"))
+    }
+
+    func testConversationMessagesCannotBeReadByAnotherAccount() throws {
+        let mina = try repository.createAccount(name: "Mina", pin: "1234")
+        let leo = try repository.createAccount(name: "Leo", pin: "5678")
+        let conversation = try repository.createSession(for: mina.id)
+        _ = try repository.createMessage(
+            in: conversation.id,
+            for: mina.id,
+            role: "user",
+            content: "What does 你好 mean?"
+        )
+
+        XCTAssertEqual(try repository.messages(in: conversation.id, for: mina.id).count, 1)
+        XCTAssertThrowsError(try repository.messages(in: conversation.id, for: leo.id))
+    }
+
+    func testSpacedVocabularyReviewsAndTutorMemoryStayWithTheirAccount() throws {
+        let mina = try repository.createAccount(name: "Mina", pin: "1234")
+        let leo = try repository.createAccount(name: "Leo", pin: "5678")
+        let masteredWord = try learning.addVocabulary(
+            for: mina.id,
+            simplified: "你好",
+            pinyin: "nǐ hǎo",
+            meaning: "hello"
+        )
+        let difficultWord = try learning.addVocabulary(
+            for: mina.id,
+            simplified: "谢谢",
+            pinyin: "xièxie",
+            meaning: "thank you"
+        )
+        _ = try learning.addVocabulary(
+            for: leo.id,
+            simplified: "再见",
+            pinyin: "zàijiàn",
+            meaning: "goodbye"
+        )
+
+        let start = Date()
+        try learning.reviewVocabulary(itemID: masteredWord.id, accountID: mina.id, answer: "hello", wasCorrect: true, now: start)
+        XCTAssertEqual(masteredWord.nextReviewAt, Calendar.current.date(byAdding: .day, value: 1, to: start))
+        try learning.reviewVocabulary(itemID: masteredWord.id, accountID: mina.id, answer: "hello", wasCorrect: true, now: start.addingTimeInterval(86_400))
+        try learning.reviewVocabulary(itemID: masteredWord.id, accountID: mina.id, answer: "hello", wasCorrect: true, now: start.addingTimeInterval(4 * 86_400))
+        try learning.reviewVocabulary(itemID: masteredWord.id, accountID: mina.id, answer: "hello", wasCorrect: true, now: start.addingTimeInterval(11 * 86_400))
+        try learning.reviewVocabulary(itemID: difficultWord.id, accountID: mina.id, answer: "thanks", wasCorrect: false, now: start)
+
+        let minaMemory = try learning.tutorContext(for: mina.id)
+        let leoMemory = try learning.tutorContext(for: leo.id)
+        XCTAssertEqual(masteredWord.status, VocabularyStatus.mastered.rawValue)
+        XCTAssertEqual(masteredWord.correctStreak, 4)
+        XCTAssertEqual(try learning.vocabulary(for: leo.id).count, 1)
+        XCTAssertTrue(minaMemory.contains("vocabulary: 1 recent missed answers"))
+        XCTAssertFalse(minaMemory.contains("hello"))
+        XCTAssertTrue(leoMemory.contains("0 vocabulary items mastered"))
+        XCTAssertFalse(leoMemory.contains("1 vocabulary: 1 recent missed answers"))
+    }
+
+    func testHomeworkCompletionPersistsScoreAndUpdatesVocabularyReview() throws {
+        let account = try repository.createAccount(name: "Mina", pin: "1234")
+        let word = try learning.addVocabulary(
+            for: account.id,
+            simplified: "茶",
+            pinyin: "chá",
+            meaning: "tea"
+        )
+        let payload = try JSONEncoder().encode([
+            HomeworkVocabularyWord(id: word.id, simplified: word.simplified, pinyin: word.pinyin, meaning: word.meaning)
+        ])
+        let assignment = try learning.createHomework(
+            for: account.id,
+            title: "Tea review",
+            category: "vocabulary",
+            instructions: "Write the English meaning.",
+            payloadJSON: payload
+        )
+
+        try learning.completeVocabularyHomework(
+            assignmentID: assignment.id,
+            accountID: account.id,
+            answers: [HomeworkVocabularyAnswer(itemID: word.id, answer: "tea", isCorrect: true)]
+        )
+
+        XCTAssertEqual(assignment.status, "completed")
+        XCTAssertEqual(assignment.score, 1)
+        XCTAssertEqual(word.reviewCount, 1)
+        XCTAssertTrue(try learning.homework(for: account.id).first?.status == "completed")
+    }
+
+    func testDictationGradesWrittenCharactersAndStoresScopedAttempts() throws {
+        let mina = try repository.createAccount(name: "Mina", pin: "1234")
+        let leo = try repository.createAccount(name: "Leo", pin: "5678")
+        let tea = try learning.addVocabulary(for: mina.id, simplified: "茶", pinyin: "chá", meaning: "tea")
+        let water = try learning.addVocabulary(for: mina.id, simplified: "水", pinyin: "shuǐ", meaning: "water")
+        let payload = try JSONEncoder().encode([
+            HomeworkVocabularyWord(id: tea.id, simplified: tea.simplified, pinyin: tea.pinyin, meaning: tea.meaning),
+            HomeworkVocabularyWord(id: water.id, simplified: water.simplified, pinyin: water.pinyin, meaning: water.meaning)
+        ])
+        let assignment = try learning.createHomework(
+            for: mina.id,
+            title: "Mandarin dictation",
+            category: "dictation",
+            instructions: "Listen and write each word.",
+            payloadJSON: payload
+        )
+
+        XCTAssertThrowsError(
+            try learning.completeDictationHomework(
+                assignmentID: assignment.id,
+                accountID: leo.id,
+                answers: [
+                    DictationAnswer(itemID: tea.id, answer: "茶"),
+                    DictationAnswer(itemID: water.id, answer: "水")
+                ]
+            )
+        )
+
+        let correctCount = try learning.completeDictationHomework(
+            assignmentID: assignment.id,
+            accountID: mina.id,
+            answers: [
+                DictationAnswer(itemID: tea.id, answer: " 茶 "),
+                DictationAnswer(itemID: water.id, answer: "河")
+            ]
+        )
+
+        XCTAssertEqual(correctCount, 1)
+        XCTAssertEqual(assignment.score, 0.5)
+        XCTAssertEqual(tea.correctStreak, 1)
+        XCTAssertEqual(water.status, VocabularyStatus.difficult.rawValue)
+        XCTAssertEqual(try learning.statistics(for: mina.id).recentAccuracy, 0.5)
+        XCTAssertNil(try learning.statistics(for: leo.id).recentAccuracy)
+        XCTAssertThrowsError(
+            try learning.completeDictationHomework(
+                assignmentID: assignment.id,
+                accountID: mina.id,
+                answers: [
+                    DictationAnswer(itemID: tea.id, answer: "茶"),
+                    DictationAnswer(itemID: water.id, answer: "水")
+                ]
+            )
+        )
+    }
+
+    func testProgressReflectsOnlyRecordedActivityForThatAccount() throws {
+        let mina = try repository.createAccount(name: "Mina", pin: "1234")
+        let leo = try repository.createAccount(name: "Leo", pin: "5678")
+        try learning.recordLessonAttempt(
+            for: mina.id,
+            answer: "Hello",
+            expectedAnswer: "Hello",
+            wasCorrect: true
+        )
+        try learning.recordLessonAttempt(
+            for: mina.id,
+            answer: "Thanks",
+            expectedAnswer: "Goodbye",
+            wasCorrect: false
+        )
+
+        let minaStats = try learning.statistics(for: mina.id)
+        let leoStats = try learning.statistics(for: leo.id)
+        let minaActivity = try learning.activity(for: mina.id, days: 7)
+        let leoActivity = try learning.activity(for: leo.id, days: 7)
+
+        XCTAssertEqual(minaStats.recentAccuracy, 0.5)
+        XCTAssertEqual(minaActivity.reduce(0) { $0 + $1.activityCount }, 2)
+        XCTAssertNil(leoStats.recentAccuracy)
+        XCTAssertTrue(leoActivity.allSatisfy { $0.activityCount == 0 })
+    }
+
+    func testDeletingAccountCascadesVocabularyHomeworkAndAttempts() throws {
+        let account = try repository.createAccount(name: "Mina", pin: "1234")
+        let word = try learning.addVocabulary(
+            for: account.id,
+            simplified: "水",
+            pinyin: "shuǐ",
+            meaning: "water"
+        )
+        try learning.reviewVocabulary(itemID: word.id, accountID: account.id, answer: "", wasCorrect: false)
+        _ = try learning.createHomework(
+            for: account.id,
+            title: "Water review",
+            category: "vocabulary",
+            instructions: "Recall the meaning."
+        )
+        _ = try learning.saveWritingPractice(
+            for: account.id,
+            character: "水",
+            pinyin: "shuǐ",
+            meaning: "water",
+            drawingData: Data([1])
+        )
+
+        try repository.deleteAccount(account.id)
+
+        for entity in ["VocabularyItem", "HomeworkAssignment", "StudyAttempt", "CharacterPractice"] {
+            let request = NSFetchRequest<NSFetchRequestResult>(entityName: entity)
+            XCTAssertEqual(try persistence.viewContext.count(for: request), 0, "Expected \(entity) to cascade on account deletion.")
+        }
+    }
+
+    func testLearningPreferencesPersistAndRejectUnsupportedModes() throws {
+        let account = try repository.createAccount(name: "Mina", pin: "1234")
+
+        try repository.updateLearningPreferences(
+            accountID: account.id,
+            level: "Intermediate",
+            preferredLanguage: "Bilingual",
+            teachingMode: "immersion",
+            dailyGoalMinutes: 30
+        )
+
+        XCTAssertEqual(account.learningLevel, "Intermediate")
+        XCTAssertEqual(account.preferredLanguage, "Bilingual")
+        XCTAssertEqual(account.teachingMode, "immersion")
+        XCTAssertEqual(account.dailyGoalMinutes, 30)
+        XCTAssertThrowsError(
+            try repository.updateLearningPreferences(
+                accountID: account.id,
+                level: "Intermediate",
+                preferredLanguage: "Bilingual",
+                teachingMode: "unsupported",
+                dailyGoalMinutes: 30
+            )
+        )
+    }
+
+    func testVoicePreferencesPersistAndVoiceHistoryIsAccountScoped() throws {
+        let mina = try repository.createAccount(name: "Mina", pin: "1234")
+        let leo = try repository.createAccount(name: "Leo", pin: "5678")
+        try repository.updateVoiceSettings(
+            accountID: mina.id,
+            inputLanguage: "english",
+            speechRate: 0.38,
+            voiceIdentifier: "com.apple.voice.compact.zh-CN.Tingting"
+        )
+        let voiceSession = try repository.createSession(for: mina.id, title: "你好", mode: "voice")
+        _ = try repository.createMessage(
+            in: voiceSession.id,
+            for: mina.id,
+            role: "user",
+            content: "你好"
+        )
+
+        XCTAssertEqual(mina.voiceInputLanguage, "english")
+        XCTAssertEqual(mina.speechRate, 0.38)
+        XCTAssertEqual(mina.mandarinVoiceIdentifier, "com.apple.voice.compact.zh-CN.Tingting")
+        XCTAssertEqual(try repository.sessions(for: leo.id).count, 0)
+        XCTAssertThrowsError(try repository.messages(in: voiceSession.id, for: leo.id))
+        XCTAssertThrowsError(
+            try repository.updateVoiceSettings(
+                accountID: mina.id,
+                inputLanguage: "japanese",
+                speechRate: 0.38,
+                voiceIdentifier: ""
+            )
+        )
+    }
+
+    func testCharacterWritingHistoryIsAccountScoped() throws {
+        let mina = try repository.createAccount(name: "Mina", pin: "1234")
+        let leo = try repository.createAccount(name: "Leo", pin: "5678")
+
+        _ = try learning.saveWritingPractice(
+            for: mina.id,
+            character: "學",
+            pinyin: "xué",
+            meaning: "to learn",
+            drawingData: Data([1, 2, 3])
+        )
+
+        XCTAssertEqual(try learning.writingHistory(for: mina.id).map(\.character), ["學"])
+        XCTAssertTrue(try learning.writingHistory(for: leo.id).isEmpty)
+        XCTAssertEqual(try learning.statistics(for: mina.id).writingPracticeCount, 1)
+        XCTAssertEqual(try learning.statistics(for: leo.id).writingPracticeCount, 0)
+        XCTAssertEqual(try learning.activity(for: mina.id).reduce(0) { $0 + $1.activityCount }, 1)
+    }
+
+    func testSwitchClearsAccountStateAndCancelsPendingWork() throws {
+        let coordinator = AccountSessionCoordinator()
+        let originalAccount = UUID()
+        let nextAccount = UUID()
+        let requestID = UUID()
+        let task = Task<Void, Never> {
+            try? await Task.sleep(for: .seconds(60))
+        }
+
+        let originalScope = try XCTUnwrap(coordinator.activate(accountID: originalAccount))
+        coordinator.storeDraft("unsent exercise", scope: originalScope)
+        coordinator.cacheResponse("private answer", for: "prompt", scope: originalScope)
+        coordinator.recordVoiceTranscript("private transcript", scope: originalScope)
+        coordinator.setTemporaryAudio(Data([1, 2, 3]), scope: originalScope)
+        coordinator.registerPendingRequest(requestID, task: task, scope: originalScope)
+
+        coordinator.activate(accountID: nextAccount)
+        coordinator.cacheResponse("late private answer", for: "late", scope: originalScope)
+
+        XCTAssertTrue(task.isCancelled)
+        XCTAssertEqual(coordinator.activeAccountID, nextAccount)
+        XCTAssertNil(coordinator.draftText)
+        XCTAssertTrue(coordinator.cachedResponses.isEmpty)
+        XCTAssertTrue(coordinator.voiceTranscripts.isEmpty)
+        XCTAssertTrue(coordinator.pendingRequestIDs.isEmpty)
+        XCTAssertNil(coordinator.temporaryAudio)
+        XCTAssertNotEqual(coordinator.activeScope, originalScope)
+    }
+}
