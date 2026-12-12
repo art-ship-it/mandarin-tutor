@@ -270,6 +270,84 @@ final class AccountIsolationTests: XCTestCase {
         )
     }
 
+    func testAIHomeworkParserAcceptsValidStructuredQuestionsAndRejectsBadAnswers() throws {
+        let response = """
+        ```json
+        {
+          "title": "At the market",
+          "instructions": "Choose the best answer.",
+          "questions": [
+            {"prompt": "What does 水 mean?", "choices": ["water", "tea"], "correctAnswer": "water", "explanation": "水 means water."},
+            {"prompt": "Choose 你好.", "choices": ["hello", "goodbye"], "correctAnswer": "hello", "explanation": "你好 is hello."},
+            {"prompt": "Choose 谢谢.", "choices": ["please", "thank you"], "correctAnswer": "thank you", "explanation": "谢谢 means thank you."}
+          ]
+        }
+        ```
+        """
+
+        let payload = try AIHomeworkParser.parse(response)
+        XCTAssertEqual(payload.title, "At the market")
+        XCTAssertEqual(payload.questions.count, 3)
+        XCTAssertEqual(payload.questions[0].correctAnswer, "water")
+
+        let invalid = response.replacingOccurrences(of: "\"correctAnswer\": \"water\"", with: "\"correctAnswer\": \"juice\"")
+        XCTAssertThrowsError(try AIHomeworkParser.parse(invalid))
+        let duplicateChoice = response.replacingOccurrences(of: "\"choices\": [\"water\", \"tea\"]", with: "\"choices\": [\"water\", \"water\"]")
+        XCTAssertThrowsError(try AIHomeworkParser.parse(duplicateChoice))
+    }
+
+    func testAIHomeworkAssignmentAndMistakesStayWithTheirLearner() throws {
+        let mina = try repository.createAccount(name: "Mina", pin: "1234")
+        let leo = try repository.createAccount(name: "Leo", pin: "5678")
+        let questions = [
+            AIHomeworkQuestion(
+                prompt: "What does 水 mean?",
+                choices: ["water", "tea"],
+                correctAnswer: "water",
+                explanation: "水 means water."
+            ),
+            AIHomeworkQuestion(
+                prompt: "Choose 你好.",
+                choices: ["hello", "goodbye"],
+                correctAnswer: "hello",
+                explanation: "你好 is hello."
+            ),
+            AIHomeworkQuestion(
+                prompt: "Choose 谢谢.",
+                choices: ["please", "thank you"],
+                correctAnswer: "thank you",
+                explanation: "谢谢 means thank you."
+            )
+        ]
+        let assignment = try learning.createHomework(
+            for: mina.id,
+            title: "At the market",
+            category: "ai-quiz",
+            instructions: "Choose the best answer.",
+            payloadJSON: try JSONEncoder().encode(questions)
+        )
+
+        try learning.recordLessonAttempt(
+            for: mina.id,
+            answer: "tea",
+            expectedAnswer: "water",
+            wasCorrect: false,
+            category: "homework"
+        )
+        try learning.completeHomework(
+            assignmentID: assignment.id,
+            accountID: mina.id,
+            score: 2.0 / 3.0,
+            answerSummary: "2/3 questions correct"
+        )
+
+        XCTAssertEqual(try learning.homework(for: mina.id).map(\.id), [assignment.id])
+        XCTAssertTrue(try learning.homework(for: leo.id).isEmpty)
+        XCTAssertTrue(try learning.tutorContext(for: mina.id).contains("homework: 1 recent missed answers"))
+        XCTAssertFalse(try learning.tutorContext(for: leo.id).contains("homework: 1 recent missed answers"))
+        XCTAssertEqual(try JSONDecoder().decode([AIHomeworkQuestion].self, from: assignment.payloadJSON), questions)
+    }
+
     func testHomeworkCompletionPersistsScoreAndUpdatesVocabularyReview() throws {
         let account = try repository.createAccount(name: "Mina", pin: "1234")
         let word = try learning.addVocabulary(

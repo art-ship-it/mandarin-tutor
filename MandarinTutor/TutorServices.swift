@@ -204,3 +204,70 @@ private struct CompletionResponse: Decodable {
     }
     let choices: [Choice]
 }
+
+struct AIHomeworkQuestion: Codable, Equatable {
+    let prompt: String
+    let choices: [String]
+    let correctAnswer: String
+    let explanation: String
+}
+
+struct AIHomeworkPayload: Codable, Equatable {
+    let title: String
+    let instructions: String
+    let questions: [AIHomeworkQuestion]
+}
+
+enum AIHomeworkParser {
+    static func parse(_ response: String) throws -> AIHomeworkPayload {
+        let trimmed = response.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let start = trimmed.firstIndex(of: "{"),
+              let end = trimmed.lastIndex(of: "}"),
+              start <= end else {
+            throw AIHomeworkError.invalidResponse
+        }
+        let json = String(trimmed[start...end])
+        guard let data = json.data(using: .utf8) else {
+            throw AIHomeworkError.invalidResponse
+        }
+        let payload: AIHomeworkPayload
+        do {
+            payload = try JSONDecoder().decode(AIHomeworkPayload.self, from: data)
+        } catch {
+            throw AIHomeworkError.invalidResponse
+        }
+
+        guard !payload.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              payload.title.count <= 120,
+              !payload.instructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              payload.instructions.count <= 400,
+              (3...8).contains(payload.questions.count),
+              payload.questions.allSatisfy(isValid) else {
+            throw AIHomeworkError.invalidResponse
+        }
+        return payload
+    }
+
+    private static func isValid(_ question: AIHomeworkQuestion) -> Bool {
+        let answer = question.correctAnswer.trimmingCharacters(in: .whitespacesAndNewlines)
+        let choices = question.choices.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        return !question.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && question.prompt.count <= 300
+            && (2...5).contains(question.choices.count)
+            && choices.allSatisfy {
+                !$0.isEmpty && $0.count <= 200
+            }
+            && Set(choices).count == choices.count
+            && choices.filter { $0 == answer }.count == 1
+            && !question.explanation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && question.explanation.count <= 600
+    }
+}
+
+enum AIHomeworkError: LocalizedError {
+    case invalidResponse
+
+    var errorDescription: String? {
+        "The AI returned an incomplete homework set. Nothing was saved; try generating it again."
+    }
+}

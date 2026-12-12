@@ -419,6 +419,7 @@ private struct VocabularyReviewView: View {
     }
 }
 
+@MainActor
 struct HomeworkListView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var learning: LearningRepository
@@ -429,13 +430,32 @@ struct HomeworkListView: View {
     @State private var assignments: [HomeworkAssignment] = []
     @State private var dueItems: [VocabularyItem] = []
     @State private var activeAssignment: HomeworkAssignment?
+    @State private var hasAPIKey = false
+    @State private var isGeneratingAIHomework = false
     @State private var errorMessage: String?
+
+    private let keyStore = OpenRouterKeyStore()
+    private let tutor = OpenRouterTutor()
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
                     Text("Create a short review from words that are due for this learner. Assignments and results stay in this profile.")
+                        .font(TutorType.caption)
+                        .foregroundStyle(TutorPalette.mutedInk)
+                    Button {
+                        Task { await generateAIHomework() }
+                    } label: {
+                        Label(
+                            isGeneratingAIHomework ? "Generating tailored questions…" : "Generate AI homework",
+                            systemImage: isGeneratingAIHomework ? "hourglass" : "sparkles"
+                        )
+                    }
+                    .disabled(isGeneratingAIHomework || !hasAPIKey)
+                    Text(hasAPIKey
+                         ? "Uses this learner’s chosen OpenRouter model. Provider usage may incur a charge."
+                         : "Add an OpenRouter key in this learner’s settings to generate assignments. Offline review is always available.")
                         .font(TutorType.caption)
                         .foregroundStyle(TutorPalette.mutedInk)
                     Button {
@@ -524,6 +544,12 @@ struct HomeworkListView: View {
                             description: Text("This assignment cannot be opened without its profile.")
                         )
                     }
+                } else if assignment.category == "ai-quiz" {
+                    AIQuizHomeworkView(assignment: assignment, learning: learning, sessions: sessions, accountID: accountID) {
+                        refresh()
+                    }
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
                 } else {
                     VocabularyHomeworkView(assignment: assignment, learning: learning, accountID: accountID) {
                         refresh()
@@ -534,6 +560,7 @@ struct HomeworkListView: View {
             }
             .task {
                 refresh()
+                refreshKeyStatus()
             }
             .onChange(of: learning.changeID) { _, _ in refresh() }
             .onChange(of: sessions.activeAccountID) { _, activeID in
@@ -573,6 +600,77 @@ struct HomeworkListView: View {
         }
     }
 
+    private func refreshKeyStatus() {
+        do {
+            hasAPIKey = try keyStore.load(for: accountID) != nil
+        } catch {
+            hasAPIKey = false
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func generateAIHomework() async {
+        guard let account = accounts.accounts.first(where: { $0.id == accountID }) else {
+            errorMessage = AccountError.accountNotFound.localizedDescription
+            return
+        }
+        guard sessions.activeAccountID == accountID else {
+            errorMessage = "Unlock this profile before generating homework."
+            return
+        }
+        isGeneratingAIHomework = true
+        defer { isGeneratingAIHomework = false }
+
+        do {
+            guard let apiKey = try keyStore.load(for: accountID), !apiKey.isEmpty else {
+                hasAPIKey = false
+                throw TutorServiceError.missingAPIKey
+            }
+            let tutorContext = try learning.tutorContext(for: accountID)
+            let dueWords = try learning.dueVocabulary(for: accountID)
+                .prefix(8)
+                .map { "\($0.simplified) (\($0.pinyin)): \($0.meaning)" }
+                .joined(separator: "\n")
+            let prompt = """
+            Create a useful Mandarin homework assignment for this learner. Target level: \(account.learningLevel). Explanation language: \(account.preferredLanguage). Teaching mode: \(account.teachingMode).
+
+            Learner progress summary:
+            \(tutorContext)
+
+            Vocabulary currently due for review:
+            \(dueWords.isEmpty ? "No vocabulary is due; focus on the learner's level and recorded weak areas." : dueWords)
+
+            Return only a valid JSON object with this exact shape:
+            {"title":"short title","instructions":"clear learner-facing directions","questions":[{"prompt":"question","choices":["choice A","choice B","choice C"],"correctAnswer":"choice A","explanation":"brief teaching explanation"}]}
+
+            Include 3 to 5 multiple-choice questions. Use accurate Mandarin, keep each question focused on one skill, and make correctAnswer exactly match one choice. Do not include markdown fences or any text outside the JSON.
+            """
+            let response = try await tutor.reply(
+                to: [ChatTurn(role: "user", content: prompt)],
+                apiKey: apiKey,
+                model: account.aiModel,
+                temperature: min(account.aiTemperature, 0.4),
+                maxTokens: min(Int(account.aiMaxTokens), 1_600),
+                tutorContext: "Generate an offline-checkable Mandarin assignment using the learner summary and due vocabulary in the prompt. Return only the requested JSON."
+            )
+            guard sessions.activeAccountID == accountID else { return }
+            let homework = try AIHomeworkParser.parse(response)
+            let payload = try JSONEncoder().encode(homework.questions)
+            _ = try learning.createHomework(
+                for: accountID,
+                title: homework.title,
+                category: "ai-quiz",
+                instructions: homework.instructions,
+                dueAt: Calendar.current.date(byAdding: .day, value: 1, to: Date()),
+                payloadJSON: payload
+            )
+            errorMessage = nil
+            refresh()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     private func createReviewAssignment(asDictation: Bool = false) {
         do {
             let selectedItems = Array(dueItems.prefix(10))
@@ -596,6 +694,188 @@ struct HomeworkListView: View {
                 payloadJSON: payload
             )
             refresh()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
+@MainActor
+private struct AIQuizHomeworkView: View {
+    @Environment(\.dismiss) private var dismiss
+    let assignment: HomeworkAssignment
+    let learning: LearningRepository
+    let sessions: AccountSessionCoordinator
+    let accountID: UUID
+    let onComplete: () -> Void
+
+    @State private var questions: [AIHomeworkQuestion] = []
+    @State private var questionIndex = 0
+    @State private var selectedChoice: String?
+    @State private var isAnswered = false
+    @State private var correctCount = 0
+    @State private var isFinished = false
+    @State private var errorMessage: String?
+
+    private var question: AIHomeworkQuestion? {
+        questions.indices.contains(questionIndex) ? questions[questionIndex] : nil
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 18) {
+                if isFinished {
+                    ContentUnavailableView(
+                        "Assignment complete",
+                        systemImage: "checkmark.seal",
+                        description: Text("You scored \(correctCount) out of \(questions.count). Your answers are saved to this profile.")
+                    )
+                } else if let question {
+                    Text("QUESTION \(questionIndex + 1) OF \(questions.count)")
+                        .font(TutorType.caption)
+                        .tracking(1.2)
+                        .foregroundStyle(TutorPalette.cinnabar)
+                    Text(question.prompt)
+                        .font(TutorType.title)
+                        .foregroundStyle(TutorPalette.ink)
+                    ForEach(question.choices, id: \.self) { choice in
+                        Button {
+                            guard !isAnswered else { return }
+                            selectedChoice = choice
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: selectedChoice == choice ? "largecircle.fill.circle" : "circle")
+                                    .foregroundStyle(selectedChoice == choice ? TutorPalette.cinnabar : TutorPalette.rule)
+                                Text(choice)
+                                    .font(TutorType.body)
+                                    .foregroundStyle(TutorPalette.ink)
+                                Spacer()
+                            }
+                            .padding(13)
+                            .background(
+                                selectedChoice == choice ? TutorPalette.paleRed : TutorPalette.card,
+                                in: RoundedRectangle(cornerRadius: 12)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isAnswered)
+                    }
+                    if isAnswered, let selectedChoice {
+                        let wasCorrect = selectedChoice == question.correctAnswer
+                        Label(
+                            wasCorrect ? "Correct" : "Review this answer",
+                            systemImage: wasCorrect ? "checkmark.circle.fill" : "arrow.counterclockwise.circle"
+                        )
+                        .font(TutorType.body.weight(.semibold))
+                        .foregroundStyle(TutorPalette.cinnabar)
+                        Text(wasCorrect
+                             ? question.explanation
+                             : "Correct answer: \(question.correctAnswer). \(question.explanation)")
+                            .font(TutorType.caption)
+                            .foregroundStyle(TutorPalette.mutedInk)
+                    }
+                    if let errorMessage {
+                        Text(errorMessage)
+                            .font(TutorType.caption)
+                            .foregroundStyle(TutorPalette.cinnabar)
+                    }
+                    Button(isAnswered
+                        ? (questionIndex == questions.count - 1 ? "Finish assignment" : "Next question")
+                        : "Check answer") {
+                            advance()
+                        }
+                        .disabled(!isAnswered && selectedChoice == nil)
+                        .font(TutorType.body.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(14)
+                        .background(TutorPalette.cinnabar, in: RoundedRectangle(cornerRadius: 12))
+                } else {
+                    ContentUnavailableView(
+                        "Assignment unavailable",
+                        systemImage: "exclamationmark.triangle",
+                        description: Text(errorMessage ?? "The saved questions could not be opened.")
+                    )
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(24)
+            .background(TutorPalette.paper.ignoresSafeArea())
+            .navigationTitle(assignment.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { dismiss() }
+                }
+            }
+            .task {
+                decodeAssignment()
+            }
+            .onChange(of: sessions.activeAccountID) { _, activeID in
+                if activeID != accountID { dismiss() }
+            }
+        }
+    }
+
+    private func decodeAssignment() {
+        do {
+            let decoded = try JSONDecoder().decode([AIHomeworkQuestion].self, from: assignment.payloadJSON)
+            guard (3...8).contains(decoded.count),
+                  decoded.allSatisfy({ question in
+                      question.choices.contains(question.correctAnswer)
+                          && !question.prompt.isEmpty
+                          && !question.explanation.isEmpty
+                  }) else {
+                errorMessage = AIHomeworkError.invalidResponse.localizedDescription
+                return
+            }
+            questions = decoded
+            errorMessage = nil
+        } catch {
+            errorMessage = "The saved assignment could not be opened: \(error.localizedDescription)"
+        }
+    }
+
+    private func advance() {
+        guard let question else { return }
+        guard isAnswered else {
+            guard let selectedChoice else { return }
+            do {
+                let wasCorrect = selectedChoice == question.correctAnswer
+                try learning.recordLessonAttempt(
+                    for: accountID,
+                    answer: selectedChoice,
+                    expectedAnswer: question.correctAnswer,
+                    wasCorrect: wasCorrect,
+                    category: "homework"
+                )
+                if wasCorrect { correctCount += 1 }
+                isAnswered = true
+                errorMessage = nil
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            return
+        }
+
+        guard questionIndex == questions.count - 1 else {
+            questionIndex += 1
+            selectedChoice = nil
+            isAnswered = false
+            errorMessage = nil
+            return
+        }
+
+        do {
+            try learning.completeHomework(
+                assignmentID: assignment.id,
+                accountID: accountID,
+                score: Double(correctCount) / Double(questions.count),
+                answerSummary: "\(correctCount)/\(questions.count) questions correct"
+            )
+            isFinished = true
+            errorMessage = nil
+            onComplete()
         } catch {
             errorMessage = error.localizedDescription
         }
