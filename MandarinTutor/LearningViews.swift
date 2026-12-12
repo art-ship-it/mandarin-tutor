@@ -533,6 +533,7 @@ struct HomeworkListView: View {
     @State private var activeAssignment: HomeworkAssignment?
     @State private var hasAPIKey = false
     @State private var isGeneratingAIHomework = false
+    @State private var selectedHomeworkFocus = AIHomeworkFocus.adaptive
     @State private var hasHomeworkDeadline = true
     @State private var homeworkDeadline = Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date()
     @State private var errorMessage: String?
@@ -547,6 +548,12 @@ struct HomeworkListView: View {
                     Text("Create a short review from words that are due for this learner. Assignments and results stay in this profile.")
                         .font(TutorType.caption)
                         .foregroundStyle(TutorPalette.mutedInk)
+                    Picker("Exercise focus", selection: $selectedHomeworkFocus) {
+                        ForEach(AIHomeworkFocus.allCases) { focus in
+                            Text(focus.title).tag(focus)
+                        }
+                    }
+                    .pickerStyle(.menu)
                     Toggle("Set a homework deadline", isOn: $hasHomeworkDeadline)
                     if hasHomeworkDeadline {
                         DatePicker(
@@ -761,13 +768,16 @@ struct HomeworkListView: View {
             Learner progress summary:
             \(tutorContext)
 
+            Exercise focus:
+            \(selectedHomeworkFocus.instructions)
+
             Vocabulary currently due for review:
             \(dueWords.isEmpty ? "No vocabulary is due; focus on the learner's level and recorded weak areas." : dueWords)
 
             Return only a valid JSON object with this exact shape:
             {"title":"short title","instructions":"clear learner-facing directions","questions":[{"prompt":"question","choices":["choice A","choice B","choice C"],"correctAnswer":"choice A","explanation":"brief teaching explanation"}]}
 
-            Include 3 to 5 multiple-choice questions. Use accurate Mandarin, keep each question focused on one skill, and make correctAnswer exactly match one choice. Do not include markdown fences or any text outside the JSON.
+            Include 3 to 5 multiple-choice questions and give the assignment a title that reflects the requested focus. Use accurate Mandarin, keep each question focused on one skill, and make correctAnswer exactly match one choice. Do not include markdown fences or any text outside the JSON.
             """
             let response = try await tutor.reply(
                 to: [ChatTurn(role: "user", content: prompt)],
@@ -824,6 +834,45 @@ struct HomeworkListView: View {
     }
 }
 
+private enum AIHomeworkFocus: String, CaseIterable, Identifiable, Hashable {
+    case adaptive
+    case translation
+    case grammar
+    case sentenceBuilding
+    case characterRecognition
+    case readingComprehension
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .adaptive: return "Adaptive mixed practice"
+        case .translation: return "Translation"
+        case .grammar: return "Grammar"
+        case .sentenceBuilding: return "Sentence building"
+        case .characterRecognition: return "Character recognition"
+        case .readingComprehension: return "Reading comprehension"
+        }
+    }
+
+    var instructions: String {
+        switch self {
+        case .adaptive:
+            return "Choose question types that address this learner's recent mistakes and due vocabulary."
+        case .translation:
+            return "Ask the learner to translate short, level-appropriate Mandarin or English phrases. Include context when a phrase has more than one valid translation."
+        case .grammar:
+            return "Test one practical grammar pattern per question, using clear examples and plausible but distinct alternatives."
+        case .sentenceBuilding:
+            return "Ask the learner to arrange words or phrases into a natural Mandarin sentence. Put the available parts in the prompt and complete sentence orders in the choices."
+        case .characterRecognition:
+            return "Test recognition of simplified Chinese characters, pinyin, and meanings at the learner's level. Use visually distinct, valid alternatives."
+        case .readingComprehension:
+            return "Include a very short (2-3 sentence) level-appropriate Mandarin passage in a question prompt and test understanding of information stated in that passage."
+        }
+    }
+}
+
 @MainActor
 private struct AIQuizHomeworkView: View {
     @Environment(\.dismiss) private var dismiss
@@ -847,83 +896,86 @@ private struct AIQuizHomeworkView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 18) {
-                if isFinished {
-                    ContentUnavailableView(
-                        "Assignment complete",
-                        systemImage: "checkmark.seal",
-                        description: Text("You scored \(correctCount) out of \(questions.count). Your answers are saved to this profile.")
-                    )
-                } else if let question {
-                    Text("QUESTION \(questionIndex + 1) OF \(questions.count)")
-                        .font(TutorType.caption)
-                        .tracking(1.2)
-                        .foregroundStyle(TutorPalette.cinnabar)
-                    Text(question.prompt)
-                        .font(TutorType.title)
-                        .foregroundStyle(TutorPalette.ink)
-                    ForEach(question.choices, id: \.self) { choice in
-                        Button {
-                            guard !isAnswered else { return }
-                            selectedChoice = choice
-                        } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: selectedChoice == choice ? "largecircle.fill.circle" : "circle")
-                                    .foregroundStyle(selectedChoice == choice ? TutorPalette.cinnabar : TutorPalette.rule)
-                                Text(choice)
-                                    .font(TutorType.body)
-                                    .foregroundStyle(TutorPalette.ink)
-                                Spacer()
-                            }
-                            .padding(13)
-                            .background(
-                                selectedChoice == choice ? TutorPalette.paleRed : TutorPalette.card,
-                                in: RoundedRectangle(cornerRadius: 12)
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(isAnswered)
-                    }
-                    if isAnswered, let selectedChoice {
-                        let wasCorrect = selectedChoice == question.correctAnswer
-                        Label(
-                            wasCorrect ? "Correct" : "Review this answer",
-                            systemImage: wasCorrect ? "checkmark.circle.fill" : "arrow.counterclockwise.circle"
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    if isFinished {
+                        ContentUnavailableView(
+                            "Assignment complete",
+                            systemImage: "checkmark.seal",
+                            description: Text("You scored \(correctCount) out of \(questions.count). Your answers are saved to this profile.")
                         )
-                        .font(TutorType.body.weight(.semibold))
-                        .foregroundStyle(TutorPalette.cinnabar)
-                        Text(wasCorrect
-                             ? question.explanation
-                             : "Correct answer: \(question.correctAnswer). \(question.explanation)")
+                    } else if let question {
+                        Text("QUESTION \(questionIndex + 1) OF \(questions.count)")
                             .font(TutorType.caption)
-                            .foregroundStyle(TutorPalette.mutedInk)
-                    }
-                    if let errorMessage {
-                        Text(errorMessage)
-                            .font(TutorType.caption)
+                            .tracking(1.2)
                             .foregroundStyle(TutorPalette.cinnabar)
-                    }
-                    Button(isAnswered
-                        ? (questionIndex == questions.count - 1 ? "Finish assignment" : "Next question")
-                        : "Check answer") {
-                            advance()
+                        Text(question.prompt)
+                            .font(TutorType.title)
+                            .foregroundStyle(TutorPalette.ink)
+                        ForEach(question.choices, id: \.self) { choice in
+                            Button {
+                                guard !isAnswered else { return }
+                                selectedChoice = choice
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: selectedChoice == choice ? "largecircle.fill.circle" : "circle")
+                                        .foregroundStyle(selectedChoice == choice ? TutorPalette.cinnabar : TutorPalette.rule)
+                                    Text(choice)
+                                        .font(TutorType.body)
+                                        .foregroundStyle(TutorPalette.ink)
+                                    Spacer()
+                                }
+                                .padding(13)
+                                .background(
+                                    selectedChoice == choice ? TutorPalette.paleRed : TutorPalette.card,
+                                    in: RoundedRectangle(cornerRadius: 12)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(isAnswered)
                         }
-                        .disabled(!isAnswered && selectedChoice == nil)
-                        .font(TutorType.body.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .padding(14)
-                        .background(TutorPalette.cinnabar, in: RoundedRectangle(cornerRadius: 12))
-                } else {
-                    ContentUnavailableView(
-                        "Assignment unavailable",
-                        systemImage: "exclamationmark.triangle",
-                        description: Text(errorMessage ?? "The saved questions could not be opened.")
-                    )
+                        if isAnswered, let selectedChoice {
+                            let wasCorrect = selectedChoice == question.correctAnswer
+                            Label(
+                                wasCorrect ? "Correct" : "Review this answer",
+                                systemImage: wasCorrect ? "checkmark.circle.fill" : "arrow.counterclockwise.circle"
+                            )
+                            .font(TutorType.body.weight(.semibold))
+                            .foregroundStyle(TutorPalette.cinnabar)
+                            Text(wasCorrect
+                                 ? question.explanation
+                                 : "Correct answer: \(question.correctAnswer). \(question.explanation)")
+                                .font(TutorType.caption)
+                                .foregroundStyle(TutorPalette.mutedInk)
+                        }
+                        if let errorMessage {
+                            Text(errorMessage)
+                                .font(TutorType.caption)
+                                .foregroundStyle(TutorPalette.cinnabar)
+                        }
+                        Button(isAnswered
+                            ? (questionIndex == questions.count - 1 ? "Finish assignment" : "Next question")
+                            : "Check answer") {
+                                advance()
+                            }
+                            .disabled(!isAnswered && selectedChoice == nil)
+                            .font(TutorType.body.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(14)
+                            .background(TutorPalette.cinnabar, in: RoundedRectangle(cornerRadius: 12))
+                    } else {
+                        ContentUnavailableView(
+                            "Assignment unavailable",
+                            systemImage: "exclamationmark.triangle",
+                            description: Text(errorMessage ?? "The saved questions could not be opened.")
+                        )
+                    }
                 }
-                Spacer(minLength: 0)
+                .frame(maxWidth: 760, alignment: .leading)
+                .padding(24)
+                .frame(maxWidth: .infinity)
             }
-            .padding(24)
             .background(TutorPalette.paper.ignoresSafeArea())
             .navigationTitle(assignment.title)
             .navigationBarTitleDisplayMode(.inline)
