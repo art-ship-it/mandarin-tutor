@@ -433,7 +433,7 @@ final class LearningRepository: ObservableObject {
         let recentAttempts = try context.fetch(attemptRequest)
         let errorCounts = Dictionary(grouping: recentAttempts.filter { !$0.isCorrect }, by: \.category)
             .mapValues(\.count)
-        let knownCategories = ["lesson", "vocabulary", "homework", "dictation", "grammar", "writing", "voice"]
+        let knownCategories = ["lesson", "reading", "listening", "vocabulary", "homework", "dictation", "grammar", "writing", "voice"]
         let weakAreas = knownCategories.compactMap { category -> String? in
             guard let count = errorCounts[category], count > 0 else { return nil }
             return "\(category): \(count) recent missed answers"
@@ -457,12 +457,13 @@ final class LearningRepository: ObservableObject {
         answer: String,
         expectedAnswer: String,
         wasCorrect: Bool,
+        category: String = "lesson",
         now: Date = Date()
     ) throws {
         guard let account = try findAccount(accountID) else { throw AccountError.accountNotFound }
         let attempt = StudyAttempt(context: context)
         attempt.id = UUID()
-        attempt.category = "lesson"
+        attempt.category = category
         attempt.answer = answer
         attempt.expectedAnswer = expectedAnswer
         attempt.isCorrect = wasCorrect

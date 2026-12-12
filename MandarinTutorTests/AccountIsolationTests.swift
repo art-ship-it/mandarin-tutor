@@ -314,6 +314,43 @@ final class AccountIsolationTests: XCTestCase {
         XCTAssertTrue(leoActivity.allSatisfy { $0.activityCount == 0 })
     }
 
+    func testReadingAndListeningMistakesAreIncludedInOnlyTheirOwnersTutorMemory() throws {
+        let mina = try repository.createAccount(name: "Mina", pin: "1234")
+        let leo = try repository.createAccount(name: "Leo", pin: "5678")
+
+        try learning.recordLessonAttempt(
+            for: mina.id,
+            answer: "At night",
+            expectedAnswer: "In the afternoon",
+            wasCorrect: false,
+            category: "reading"
+        )
+        try learning.recordLessonAttempt(
+            for: mina.id,
+            answer: "Eighteen yuan",
+            expectedAnswer: "Eighteen yuan",
+            wasCorrect: true,
+            category: "listening"
+        )
+        try learning.recordLessonAttempt(
+            for: leo.id,
+            answer: "A cat",
+            expectedAnswer: "A little dog",
+            wasCorrect: false,
+            category: "reading"
+        )
+
+        let minaMemory = try learning.tutorContext(for: mina.id)
+        let leoMemory = try learning.tutorContext(for: leo.id)
+
+        XCTAssertTrue(minaMemory.contains("reading: 1 recent missed answers"))
+        XCTAssertFalse(minaMemory.contains("listening:"))
+        XCTAssertTrue(leoMemory.contains("reading: 1 recent missed answers"))
+        XCTAssertFalse(leoMemory.contains("listening:"))
+        XCTAssertFalse(minaMemory.contains("A cat"))
+        XCTAssertFalse(leoMemory.contains("At night"))
+    }
+
     func testDeletingAccountCascadesVocabularyHomeworkAndAttempts() throws {
         let account = try repository.createAccount(name: "Mina", pin: "1234")
         let word = try learning.addVocabulary(
