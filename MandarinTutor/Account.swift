@@ -52,8 +52,11 @@ final class TutorMessage: NSManagedObject, Identifiable {
 final class VocabularyItem: NSManagedObject, Identifiable {
     @NSManaged var id: UUID
     @NSManaged var simplified: String
+    @NSManaged var traditional: String
     @NSManaged var pinyin: String
     @NSManaged var meaning: String
+    @NSManaged var partOfSpeech: String
+    @NSManaged var topic: String
     @NSManaged var exampleSentence: String
     @NSManaged var exampleTranslation: String
     @NSManaged var notes: String
@@ -161,8 +164,11 @@ enum AccountModel {
         vocabularyEntity.properties = [
             attribute("id", type: .UUIDAttributeType),
             attribute("simplified", type: .stringAttributeType),
+            attribute("traditional", type: .stringAttributeType, defaultValue: ""),
             attribute("pinyin", type: .stringAttributeType),
             attribute("meaning", type: .stringAttributeType),
+            attribute("partOfSpeech", type: .stringAttributeType, defaultValue: ""),
+            attribute("topic", type: .stringAttributeType, defaultValue: ""),
             attribute("exampleSentence", type: .stringAttributeType, defaultValue: ""),
             attribute("exampleTranslation", type: .stringAttributeType, defaultValue: ""),
             attribute("notes", type: .stringAttributeType, defaultValue: ""),

@@ -51,8 +51,11 @@ struct ExportedTutorMessage: Codable {
 struct ExportedVocabularyItem: Codable {
     let id: UUID
     let simplified: String
+    let traditional: String?
     let pinyin: String
     let meaning: String
+    let partOfSpeech: String?
+    let topic: String?
     let exampleSentence: String
     let exampleTranslation: String
     let notes: String
@@ -366,8 +369,11 @@ final class AccountRepository: ObservableObject {
             ExportedVocabularyItem(
                 id: $0.id,
                 simplified: $0.simplified,
+                traditional: $0.traditional,
                 pinyin: $0.pinyin,
                 meaning: $0.meaning,
+                partOfSpeech: $0.partOfSpeech,
+                topic: $0.topic,
                 exampleSentence: $0.exampleSentence,
                 exampleTranslation: $0.exampleTranslation,
                 notes: $0.notes,
@@ -429,7 +435,7 @@ final class AccountRepository: ObservableObject {
         }
 
         return AccountDataExport(
-            schemaVersion: 1,
+            schemaVersion: 2,
             exportedAt: exportedAt,
             profile: ExportedLearnerProfile(
                 id: account.id,

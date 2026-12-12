@@ -97,7 +97,10 @@ final class AccountIsolationTests: XCTestCase {
             for: mina.id,
             simplified: "茶",
             pinyin: "chá",
-            meaning: "tea"
+            meaning: "tea",
+            traditional: "茶",
+            partOfSpeech: "noun",
+            topic: "drinks"
         )
         _ = try learning.addVocabulary(for: leo.id, simplified: "水", pinyin: "shuǐ", meaning: "water")
         let session = try repository.createSession(for: mina.id, title: "First lesson")
@@ -109,7 +112,7 @@ final class AccountIsolationTests: XCTestCase {
             category: "dictation",
             instructions: "Listen and write.",
             payloadJSON: try JSONEncoder().encode([
-                HomeworkVocabularyWord(id: minaWord.id, simplified: "茶", pinyin: "chá", meaning: "tea")
+                HomeworkVocabularyWord(id: minaWord.id, simplified: "茶", traditional: "茶", pinyin: "chá", meaning: "tea")
             ])
         )
         try learning.reviewVocabulary(itemID: minaWord.id, accountID: mina.id, answer: "tea", wasCorrect: true)
@@ -130,11 +133,14 @@ final class AccountIsolationTests: XCTestCase {
         decoder.dateDecodingStrategy = .iso8601
         let export = try decoder.decode(AccountDataExport.self, from: exportedData)
 
-        XCTAssertEqual(export.schemaVersion, 1)
+        XCTAssertEqual(export.schemaVersion, 2)
         XCTAssertEqual(export.profile.displayName, "Mina")
         XCTAssertEqual(export.conversations.count, 1)
         XCTAssertEqual(export.conversations.first?.messages.count, 2)
         XCTAssertEqual(export.vocabulary.map(\.simplified), ["茶"])
+        XCTAssertEqual(export.vocabulary.first?.traditional, "茶")
+        XCTAssertEqual(export.vocabulary.first?.partOfSpeech, "noun")
+        XCTAssertEqual(export.vocabulary.first?.topic, "drinks")
         XCTAssertEqual(export.homework.count, 1)
         XCTAssertEqual(export.studyAttempts.count, 1)
         XCTAssertEqual(export.characterPractices.first?.drawingData, drawing)
@@ -165,9 +171,12 @@ final class AccountIsolationTests: XCTestCase {
         let leo = try repository.createAccount(name: "Leo", pin: "5678")
         let masteredWord = try learning.addVocabulary(
             for: mina.id,
-            simplified: "你好",
-            pinyin: "nǐ hǎo",
-            meaning: "hello"
+            simplified: "学习",
+            pinyin: "xuéxí",
+            meaning: "to study",
+            traditional: "學習",
+            partOfSpeech: "verb",
+            topic: "education"
         )
         let difficultWord = try learning.addVocabulary(
             for: mina.id,
@@ -196,7 +205,9 @@ final class AccountIsolationTests: XCTestCase {
         XCTAssertEqual(masteredWord.correctStreak, 4)
         XCTAssertEqual(try learning.vocabulary(for: leo.id).count, 1)
         XCTAssertTrue(minaMemory.contains("vocabulary: 1 recent missed answers"))
+        XCTAssertTrue(minaMemory.contains("学习 / 學習 (xuéxí): to study [verb, education]"))
         XCTAssertFalse(minaMemory.contains("hello"))
+        XCTAssertFalse(leoMemory.contains("學習"))
         XCTAssertTrue(leoMemory.contains("0 vocabulary items mastered"))
         XCTAssertFalse(leoMemory.contains("1 vocabulary: 1 recent missed answers"))
     }
@@ -230,19 +241,27 @@ final class AccountIsolationTests: XCTestCase {
             simplified: "水",
             pinyin: "shuǐ",
             meaning: "water",
+            traditional: "水",
+            partOfSpeech: "noun",
+            topic: "drinks",
             exampleSentence: "我要水。",
             exampleTranslation: "I would like water.",
             notes: "Common in restaurants."
         )
 
         XCTAssertEqual(tea.simplified, "水")
+        XCTAssertEqual(tea.traditional, "水")
         XCTAssertEqual(tea.meaning, "water")
+        XCTAssertEqual(tea.partOfSpeech, "noun")
+        XCTAssertEqual(tea.topic, "drinks")
         XCTAssertEqual(tea.exampleSentence, "我要水。")
         XCTAssertEqual(tea.notes, "Common in restaurants.")
         XCTAssertEqual(tea.reviewCount, 1)
         XCTAssertEqual(tea.correctStreak, 1)
         XCTAssertEqual(tea.status, VocabularyStatus.learning.rawValue)
         XCTAssertEqual(tea.nextReviewAt, originalReviewDate)
+        XCTAssertEqual(try learning.vocabulary(for: mina.id, search: "drinks").count, 1)
+        XCTAssertTrue(try learning.vocabulary(for: leo.id, search: "drinks").isEmpty)
 
         _ = try learning.addVocabulary(
             for: mina.id,
@@ -370,7 +389,7 @@ final class AccountIsolationTests: XCTestCase {
             meaning: "tea"
         )
         let payload = try JSONEncoder().encode([
-            HomeworkVocabularyWord(id: word.id, simplified: word.simplified, pinyin: word.pinyin, meaning: word.meaning)
+            HomeworkVocabularyWord(id: word.id, simplified: word.simplified, traditional: nil, pinyin: word.pinyin, meaning: word.meaning)
         ])
         let assignment = try learning.createHomework(
             for: account.id,
@@ -398,8 +417,8 @@ final class AccountIsolationTests: XCTestCase {
         let tea = try learning.addVocabulary(for: mina.id, simplified: "茶", pinyin: "chá", meaning: "tea")
         let water = try learning.addVocabulary(for: mina.id, simplified: "水", pinyin: "shuǐ", meaning: "water")
         let payload = try JSONEncoder().encode([
-            HomeworkVocabularyWord(id: tea.id, simplified: tea.simplified, pinyin: tea.pinyin, meaning: tea.meaning),
-            HomeworkVocabularyWord(id: water.id, simplified: water.simplified, pinyin: water.pinyin, meaning: water.meaning)
+            HomeworkVocabularyWord(id: tea.id, simplified: tea.simplified, traditional: nil, pinyin: tea.pinyin, meaning: tea.meaning),
+            HomeworkVocabularyWord(id: water.id, simplified: water.simplified, traditional: nil, pinyin: water.pinyin, meaning: water.meaning)
         ])
         let assignment = try learning.createHomework(
             for: mina.id,
@@ -445,6 +464,47 @@ final class AccountIsolationTests: XCTestCase {
                 ]
             )
         )
+    }
+
+    func testDictationAcceptsTraditionalVariantAndLegacyHomeworkPayloads() throws {
+        let account = try repository.createAccount(name: "Mina", pin: "1234")
+        let word = try learning.addVocabulary(
+            for: account.id,
+            simplified: "学习",
+            pinyin: "xuéxí",
+            meaning: "to study",
+            traditional: "學習"
+        )
+        let assignment = try learning.createHomework(
+            for: account.id,
+            title: "Character dictation",
+            category: "dictation",
+            instructions: "Write the word you hear.",
+            payloadJSON: try JSONEncoder().encode([
+                HomeworkVocabularyWord(
+                    id: word.id,
+                    simplified: word.simplified,
+                    traditional: word.traditional,
+                    pinyin: word.pinyin,
+                    meaning: word.meaning
+                )
+            ])
+        )
+
+        let score = try learning.completeDictationHomework(
+            assignmentID: assignment.id,
+            accountID: account.id,
+            answers: [DictationAnswer(itemID: word.id, answer: " 學習 ")]
+        )
+
+        XCTAssertEqual(score, 1)
+        XCTAssertEqual(assignment.score, 1)
+
+        let legacyPayload = """
+        [{"id":"\(word.id.uuidString)","simplified":"学习","pinyin":"xuéxí","meaning":"to study"}]
+        """
+        let legacyWords = try JSONDecoder().decode([HomeworkVocabularyWord].self, from: Data(legacyPayload.utf8))
+        XCTAssertNil(legacyWords.first?.traditional)
     }
 
     func testProgressReflectsOnlyRecordedActivityForThatAccount() throws {

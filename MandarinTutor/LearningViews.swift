@@ -65,7 +65,7 @@ struct VocabularyLibraryView: View {
             }
             .scrollContentBackground(.hidden)
             .background(TutorPalette.paper)
-            .searchable(text: $search, prompt: "Search characters, pinyin, meaning")
+            .searchable(text: $search, prompt: "Search Chinese, pinyin, meaning, topic")
             .navigationTitle("Vocabulary")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -134,6 +134,11 @@ struct VocabularyLibraryView: View {
                 Text(item.simplified)
                     .font(.system(size: 27, design: .serif))
                     .foregroundStyle(TutorPalette.ink)
+                if !item.traditional.isEmpty {
+                    Text(item.traditional)
+                        .font(.system(size: 21, design: .serif))
+                        .foregroundStyle(TutorPalette.mutedInk)
+                }
                 Text(item.pinyin)
                     .font(TutorType.body.weight(.medium))
                     .foregroundStyle(TutorPalette.cinnabar)
@@ -161,6 +166,12 @@ struct VocabularyLibraryView: View {
             Text(item.meaning)
                 .font(TutorType.body)
                 .foregroundStyle(TutorPalette.ink)
+            let metadata = [item.partOfSpeech, item.topic].filter { !$0.isEmpty }.joined(separator: " · ")
+            if !metadata.isEmpty {
+                Text(metadata)
+                    .font(TutorType.caption)
+                    .foregroundStyle(TutorPalette.mutedInk)
+            }
             if !item.exampleSentence.isEmpty {
                 Text("\(item.exampleSentence) · \(item.exampleTranslation)")
                     .font(TutorType.caption)
@@ -213,8 +224,11 @@ private struct AddVocabularySheet: View {
     let onSave: () -> Void
 
     @State private var simplified = ""
+    @State private var traditional = ""
     @State private var pinyin = ""
     @State private var meaning = ""
+    @State private var partOfSpeech = ""
+    @State private var topic = ""
     @State private var example = ""
     @State private var translation = ""
     @State private var notes = ""
@@ -231,8 +245,11 @@ private struct AddVocabularySheet: View {
         self.item = item
         self.onSave = onSave
         _simplified = State(initialValue: item?.simplified ?? "")
+        _traditional = State(initialValue: item?.traditional ?? "")
         _pinyin = State(initialValue: item?.pinyin ?? "")
         _meaning = State(initialValue: item?.meaning ?? "")
+        _partOfSpeech = State(initialValue: item?.partOfSpeech ?? "")
+        _topic = State(initialValue: item?.topic ?? "")
         _example = State(initialValue: item?.exampleSentence ?? "")
         _translation = State(initialValue: item?.exampleTranslation ?? "")
         _notes = State(initialValue: item?.notes ?? "")
@@ -245,9 +262,12 @@ private struct AddVocabularySheet: View {
             Form {
                 Section("Word") {
                     TextField("Chinese characters", text: $simplified)
+                    TextField("Traditional characters (optional)", text: $traditional)
                     TextField("Pinyin with tone marks", text: $pinyin)
                         .textInputAutocapitalization(.never)
                     TextField("English meaning", text: $meaning)
+                    TextField("Part of speech (optional)", text: $partOfSpeech)
+                    TextField("Topic (optional)", text: $topic)
                 }
                 Section("Example (optional)") {
                     TextField("Chinese sentence", text: $example)
@@ -286,6 +306,9 @@ private struct AddVocabularySheet: View {
                     simplified: simplified,
                     pinyin: pinyin,
                     meaning: meaning,
+                    traditional: traditional,
+                    partOfSpeech: partOfSpeech,
+                    topic: topic,
                     exampleSentence: example,
                     exampleTranslation: translation,
                     notes: notes
@@ -296,6 +319,9 @@ private struct AddVocabularySheet: View {
                     simplified: simplified,
                     pinyin: pinyin,
                     meaning: meaning,
+                    traditional: traditional,
+                    partOfSpeech: partOfSpeech,
+                    topic: topic,
                     exampleSentence: example,
                     exampleTranslation: translation,
                     notes: notes
@@ -341,6 +367,11 @@ private struct VocabularyReviewView: View {
                         Text(items[index].simplified)
                             .font(.system(size: 58, weight: .regular, design: .serif))
                             .foregroundStyle(TutorPalette.ink)
+                        if !items[index].traditional.isEmpty {
+                            Text(items[index].traditional)
+                                .font(TutorType.body)
+                                .foregroundStyle(TutorPalette.mutedInk)
+                        }
                         Text(items[index].pinyin)
                             .font(TutorType.title)
                             .foregroundStyle(TutorPalette.cinnabar)
@@ -629,7 +660,11 @@ struct HomeworkListView: View {
             let tutorContext = try learning.tutorContext(for: accountID)
             let dueWords = try learning.dueVocabulary(for: accountID)
                 .prefix(8)
-                .map { "\($0.simplified) (\($0.pinyin)): \($0.meaning)" }
+                .map { item in
+                    let traditional = item.traditional.isEmpty ? "" : " / \(item.traditional)"
+                    let topic = item.topic.isEmpty ? "" : " [\(item.topic)]"
+                    return String("\(item.simplified)\(traditional) (\(item.pinyin)): \(item.meaning)\(topic)".prefix(200))
+                }
                 .joined(separator: "\n")
             let prompt = """
             Create a useful Mandarin homework assignment for this learner. Target level: \(account.learningLevel). Explanation language: \(account.preferredLanguage). Teaching mode: \(account.teachingMode).
@@ -678,6 +713,7 @@ struct HomeworkListView: View {
                 HomeworkVocabularyWord(
                     id: $0.id,
                     simplified: $0.simplified,
+                    traditional: $0.traditional.isEmpty ? nil : $0.traditional,
                     pinyin: $0.pinyin,
                     meaning: $0.meaning
                 )
@@ -921,6 +957,11 @@ private struct VocabularyHomeworkView: View {
                         Text(words[index].simplified)
                             .font(.system(size: 58, design: .serif))
                             .foregroundStyle(TutorPalette.ink)
+                        if let traditional = words[index].traditional {
+                            Text(traditional)
+                                .font(TutorType.body)
+                                .foregroundStyle(TutorPalette.mutedInk)
+                        }
                         Text(words[index].pinyin)
                             .font(TutorType.title)
                             .foregroundStyle(TutorPalette.cinnabar)
@@ -1081,6 +1122,11 @@ private struct DictationHomeworkView: View {
                                     Text("Correct characters: \(words[index].simplified)")
                                         .font(.system(size: 30, design: .serif))
                                         .foregroundStyle(TutorPalette.cinnabar)
+                                    if let traditional = words[index].traditional {
+                                        Text("Traditional: \(traditional)")
+                                            .font(TutorType.caption)
+                                            .foregroundStyle(TutorPalette.mutedInk)
+                                    }
                                     Text("\(words[index].pinyin) · \(words[index].meaning)")
                                         .font(TutorType.caption)
                                         .foregroundStyle(TutorPalette.mutedInk)

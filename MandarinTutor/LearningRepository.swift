@@ -32,6 +32,7 @@ struct DailyActivity: Identifiable {
 struct HomeworkVocabularyWord: Codable {
     let id: UUID
     let simplified: String
+    let traditional: String?
     let pinyin: String
     let meaning: String
 }
@@ -67,7 +68,10 @@ final class LearningRepository: ObservableObject {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         if !query.isEmpty {
             predicates.append(NSPredicate(
-                format: "simplified CONTAINS[cd] %@ OR pinyin CONTAINS[cd] %@ OR meaning CONTAINS[cd] %@",
+                format: "simplified CONTAINS[cd] %@ OR traditional CONTAINS[cd] %@ OR pinyin CONTAINS[cd] %@ OR meaning CONTAINS[cd] %@ OR partOfSpeech CONTAINS[cd] %@ OR topic CONTAINS[cd] %@",
+                query,
+                query,
+                query,
                 query,
                 query,
                 query
@@ -101,6 +105,9 @@ final class LearningRepository: ObservableObject {
         simplified: String,
         pinyin: String,
         meaning: String,
+        traditional: String = "",
+        partOfSpeech: String = "",
+        topic: String = "",
         exampleSentence: String = "",
         exampleTranslation: String = "",
         notes: String = ""
@@ -120,8 +127,11 @@ final class LearningRepository: ObservableObject {
         let item = VocabularyItem(context: context)
         item.id = UUID()
         item.simplified = characters
+        item.traditional = traditional.trimmingCharacters(in: .whitespacesAndNewlines)
         item.pinyin = cleanPinyin
         item.meaning = cleanMeaning
+        item.partOfSpeech = partOfSpeech.trimmingCharacters(in: .whitespacesAndNewlines)
+        item.topic = topic.trimmingCharacters(in: .whitespacesAndNewlines)
         item.exampleSentence = exampleSentence.trimmingCharacters(in: .whitespacesAndNewlines)
         item.exampleTranslation = exampleTranslation.trimmingCharacters(in: .whitespacesAndNewlines)
         item.notes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -142,6 +152,9 @@ final class LearningRepository: ObservableObject {
         simplified: String,
         pinyin: String,
         meaning: String,
+        traditional: String = "",
+        partOfSpeech: String = "",
+        topic: String = "",
         exampleSentence: String = "",
         exampleTranslation: String = "",
         notes: String = ""
@@ -167,8 +180,11 @@ final class LearningRepository: ObservableObject {
         guard try context.fetch(duplicateRequest).isEmpty else { throw LearningError.duplicateVocabulary }
 
         item.simplified = characters
+        item.traditional = traditional.trimmingCharacters(in: .whitespacesAndNewlines)
         item.pinyin = cleanPinyin
         item.meaning = cleanMeaning
+        item.partOfSpeech = partOfSpeech.trimmingCharacters(in: .whitespacesAndNewlines)
+        item.topic = topic.trimmingCharacters(in: .whitespacesAndNewlines)
         item.exampleSentence = exampleSentence.trimmingCharacters(in: .whitespacesAndNewlines)
         item.exampleTranslation = exampleTranslation.trimmingCharacters(in: .whitespacesAndNewlines)
         item.notes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -259,7 +275,8 @@ final class LearningRepository: ObservableObject {
         var correctCount = 0
         for ((word, item), answer) in zip(items, answers) {
             let normalizedAnswer = answer.answer.filter { !$0.isWhitespace }
-            let isCorrect = normalizedAnswer == word.simplified
+            let acceptedAnswers = [word.simplified, word.traditional ?? ""].filter { !$0.isEmpty }
+            let isCorrect = acceptedAnswers.contains(normalizedAnswer)
             if isCorrect { correctCount += 1 }
             recordReview(
                 item,
@@ -479,6 +496,8 @@ final class LearningRepository: ObservableObject {
             guard let count = errorCounts[category], count > 0 else { return nil }
             return "\(category): \(count) recent missed answers"
         }
+        let masteredWords = try vocabulary(for: accountID, status: .mastered).prefix(8)
+        let dueWords = try dueVocabulary(for: accountID).prefix(8)
 
         var contextLines = [
             "Learner level: \(account.learningLevel).",
@@ -486,11 +505,24 @@ final class LearningRepository: ObservableObject {
             "Teaching approach: \(account.teachingMode).",
             "Structured progress: \(masteredCount) vocabulary items mastered after repeated spaced reviews; \(difficultCount) marked difficult; \(dueCount) reviews currently due; \(writingPracticeCount) character writing practices saved without automated scoring."
         ]
+        if !masteredWords.isEmpty {
+            contextLines.append("Recently mastered vocabulary: \(masteredWords.map { memorySummary(for: $0) }.joined(separator: "; ")).")
+        }
+        if !dueWords.isEmpty {
+            contextLines.append("Vocabulary requiring review: \(dueWords.map { memorySummary(for: $0) }.joined(separator: "; ")).")
+        }
         if !weakAreas.isEmpty {
             contextLines.append("Recent areas to support: \(weakAreas.joined(separator: "; ")).")
         }
         contextLines.append("Treat this as a short summary, not proof of mastery. Ask the learner questions and update confidence from their actual answers.")
-        return String(contextLines.joined(separator: "\n").prefix(1_600))
+        return String(contextLines.joined(separator: "\n").prefix(2_000))
+    }
+
+    private func memorySummary(for item: VocabularyItem) -> String {
+        let traditional = item.traditional.isEmpty ? "" : " / \(item.traditional)"
+        let categories = [item.partOfSpeech, item.topic].filter { !$0.isEmpty }.joined(separator: ", ")
+        let categoryDetails = categories.isEmpty ? "" : " [\(categories)]"
+        return String("\(item.simplified)\(traditional) (\(item.pinyin)): \(item.meaning)\(categoryDetails)".prefix(120))
     }
 
     func recordLessonAttempt(
