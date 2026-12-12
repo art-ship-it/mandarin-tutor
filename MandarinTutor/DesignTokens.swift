@@ -6,6 +6,7 @@ enum TutorPalette {
     static let ink = Color(red: 0.145, green: 0.173, blue: 0.188)
     static let mutedInk = Color(red: 0.392, green: 0.420, blue: 0.424)
     static let cinnabar = Color(red: 0.714, green: 0.239, blue: 0.180)
+    static let success = Color(red: 0.220, green: 0.443, blue: 0.314)
     static let rule = Color(red: 0.843, green: 0.816, blue: 0.765)
     static let paleRed = Color(red: 0.953, green: 0.886, blue: 0.851)
 }
