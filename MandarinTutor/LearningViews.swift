@@ -13,6 +13,7 @@ struct VocabularyLibraryView: View {
     @StateObject private var speech = MandarinSpeechController()
     @State private var vocabulary: [VocabularyItem] = []
     @State private var reviewItems: [VocabularyItem] = []
+    @State private var worksheetURL: URL?
     @State private var editingItem: VocabularyItem?
     @State private var selectedStatus = "all"
     @State private var search = ""
@@ -44,6 +45,15 @@ struct VocabularyLibraryView: View {
                         }
                     }
                     .pickerStyle(.segmented)
+                }
+
+                if let worksheetURL {
+                    Section {
+                        ShareLink(item: worksheetURL) {
+                            Label("Share, save, or print worksheet", systemImage: "square.and.arrow.up")
+                                .foregroundStyle(TutorPalette.cinnabar)
+                        }
+                    }
                 }
 
                 Section {
@@ -86,6 +96,11 @@ struct VocabularyLibraryView: View {
                     }
                     .disabled(reviewItems.isEmpty)
                     .accessibilityLabel("Practice due vocabulary")
+                    Button(action: createWorksheet) {
+                        Image(systemName: "doc.richtext")
+                    }
+                    .disabled(vocabulary.isEmpty)
+                    .accessibilityLabel("Create a vocabulary revision worksheet")
                 }
             }
             .sheet(isPresented: $isAddingWord) {
@@ -116,9 +131,18 @@ struct VocabularyLibraryView: View {
             .task {
                 refresh()
             }
-            .onChange(of: selectedStatus) { _, _ in refresh() }
-            .onChange(of: search) { _, _ in refresh() }
-            .onChange(of: learning.changeID) { _, _ in refresh() }
+            .onChange(of: selectedStatus) { _, _ in
+                worksheetURL = nil
+                refresh()
+            }
+            .onChange(of: search) { _, _ in
+                worksheetURL = nil
+                refresh()
+            }
+            .onChange(of: learning.changeID) { _, _ in
+                worksheetURL = nil
+                refresh()
+            }
             .onChange(of: sessions.activeAccountID) { _, activeID in
                 if activeID != accountID { dismiss() }
             }
@@ -202,6 +226,28 @@ struct VocabularyLibraryView: View {
             isReviewing = !reviewItems.isEmpty
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    private func createWorksheet() {
+        do {
+            let entries = vocabulary.map {
+                VocabularyWorksheetEntry(
+                    simplified: $0.simplified,
+                    traditional: $0.traditional.isEmpty ? nil : $0.traditional,
+                    pinyin: $0.pinyin,
+                    meaning: $0.meaning,
+                    topic: [$0.partOfSpeech, $0.topic].filter { !$0.isEmpty }.joined(separator: " · ")
+                )
+            }
+            let data = try VocabularyWorksheetPDFRenderer.makePDF(entries: entries)
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("MandarinTutor-Vocabulary-\(UUID().uuidString).pdf")
+            try data.write(to: url, options: .atomic)
+            worksheetURL = url
+            errorMessage = nil
+        } catch {
+            errorMessage = "Could not create the vocabulary worksheet: \(error.localizedDescription)"
         }
     }
 }

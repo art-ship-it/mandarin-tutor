@@ -1,4 +1,5 @@
 import CoreData
+import PDFKit
 import XCTest
 @testable import MandarinTutor
 
@@ -378,6 +379,34 @@ final class AccountIsolationTests: XCTestCase {
         XCTAssertTrue(missingModelMessage.contains("404"))
         XCTAssertTrue(providerMessage.localizedCaseInsensitiveContains("temporarily unavailable"))
         XCTAssertTrue(providerMessage.contains("503"))
+    }
+
+    func testVocabularyWorksheetCreatesRecallPagesAndAnswerKey() throws {
+        let entries = (0..<11).map { index in
+            VocabularyWorksheetEntry(
+                simplified: index == 0 ? "茶" : "水",
+                traditional: index == 0 ? "茶" : nil,
+                pinyin: index == 0 ? "chá" : "shuǐ",
+                meaning: index == 0 ? "tea" : "water",
+                topic: "food"
+            )
+        }
+
+        let data = try VocabularyWorksheetPDFRenderer.makePDF(entries: entries)
+        let document = try XCTUnwrap(PDFDocument(data: data))
+        let pageText = (0..<document.pageCount).compactMap { document.page(at: $0)?.string }.joined(separator: "\n")
+        let recallPageText = try XCTUnwrap(document.page(at: 0)?.string)
+        let answerPageText = try XCTUnwrap(document.page(at: 2)?.string)
+
+        XCTAssertEqual(document.pageCount, 4)
+        XCTAssertEqual(document.page(at: 0)?.bounds(for: .mediaBox).width ?? 0, 595, accuracy: 1)
+        XCTAssertEqual(document.page(at: 0)?.bounds(for: .mediaBox).height ?? 0, 842, accuracy: 1)
+        XCTAssertTrue(pageText.contains("Vocabulary recall worksheet"))
+        XCTAssertTrue(pageText.contains("Vocabulary answer key"))
+        XCTAssertTrue(pageText.contains("茶"))
+        XCTAssertFalse(recallPageText.contains("tea"))
+        XCTAssertTrue(answerPageText.contains("tea"))
+        XCTAssertThrowsError(try VocabularyWorksheetPDFRenderer.makePDF(entries: []))
     }
 
     func testHomeworkCompletionPersistsScoreAndUpdatesVocabularyReview() throws {
