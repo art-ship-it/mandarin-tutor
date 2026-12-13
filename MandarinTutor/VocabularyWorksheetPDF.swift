@@ -153,7 +153,7 @@ enum HomeworkWorksheetPDFRenderer {
               cleanTitle.count <= 120,
               !cleanInstructions.isEmpty,
               cleanInstructions.count <= 400,
-              (3...8).contains(questions.count),
+              (3...30).contains(questions.count),
               questions.allSatisfy({
                   let prompt = $0.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
                   let choices = $0.choices.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }

@@ -21,11 +21,15 @@ final class Account: NSManagedObject, Identifiable {
     @NSManaged var remindersEnabled: Bool
     @NSManaged var reminderHour: Int16
     @NSManaged var reminderMinute: Int16
+    @NSManaged var failedPINAttempts: Int16
+    @NSManaged var pinLockedUntil: Date?
     @NSManaged var sessions: NSSet?
     @NSManaged var vocabularyItems: NSSet?
     @NSManaged var homeworkAssignments: NSSet?
     @NSManaged var studyAttempts: NSSet?
     @NSManaged var writingPractices: NSSet?
+    @NSManaged var studyDays: NSSet?
+    @NSManaged var memories: NSSet?
 }
 
 @objc(TutorSession)
@@ -82,6 +86,7 @@ final class HomeworkAssignment: NSManagedObject, Identifiable {
     @NSManaged var dueAt: Date?
     @NSManaged var completedAt: Date?
     @NSManaged var score: Double
+    @NSManaged var resultJSON: Data
     @NSManaged var account: Account?
 }
 
@@ -105,6 +110,28 @@ final class CharacterPractice: NSManagedObject, Identifiable {
     @NSManaged var pinyin: String
     @NSManaged var meaning: String
     @NSManaged var drawingData: Data
+    @NSManaged var createdAt: Date
+    @NSManaged var score: Double
+    @NSManaged var account: Account?
+}
+
+/// Time spent practising on one calendar day.
+@objc(StudyDay)
+final class StudyDay: NSManagedObject, Identifiable {
+    @NSManaged var id: UUID
+    @NSManaged var day: Date
+    @NSManaged var seconds: Int32
+    @NSManaged var account: Account?
+}
+
+/// Something the tutor should remember about a learner. The learner can see,
+/// edit and delete every one of these.
+@objc(TutorMemory)
+final class TutorMemory: NSManagedObject, Identifiable {
+    @NSManaged var id: UUID
+    @NSManaged var kind: String
+    @NSManaged var content: String
+    @NSManaged var source: String
     @NSManaged var createdAt: Date
     @NSManaged var account: Account?
 }
@@ -136,7 +163,9 @@ enum AccountModel {
             attribute("aiMaxTokens", type: .integer16AttributeType, defaultValue: 512),
             attribute("remindersEnabled", type: .booleanAttributeType, defaultValue: false),
             attribute("reminderHour", type: .integer16AttributeType, defaultValue: 19),
-            attribute("reminderMinute", type: .integer16AttributeType, defaultValue: 0)
+            attribute("reminderMinute", type: .integer16AttributeType, defaultValue: 0),
+            attribute("failedPINAttempts", type: .integer16AttributeType, defaultValue: 0),
+            attribute("pinLockedUntil", type: .dateAttributeType, optional: true)
         ]
 
         let sessionEntity = NSEntityDescription()
@@ -195,7 +224,8 @@ enum AccountModel {
             attribute("createdAt", type: .dateAttributeType),
             attribute("dueAt", type: .dateAttributeType, optional: true),
             attribute("completedAt", type: .dateAttributeType, optional: true),
-            attribute("score", type: .doubleAttributeType, defaultValue: 0.0)
+            attribute("score", type: .doubleAttributeType, defaultValue: 0.0),
+            attribute("resultJSON", type: .binaryDataAttributeType, defaultValue: Data())
         ]
 
         let attemptEntity = NSEntityDescription()
@@ -220,6 +250,28 @@ enum AccountModel {
             attribute("pinyin", type: .stringAttributeType),
             attribute("meaning", type: .stringAttributeType),
             attribute("drawingData", type: .binaryDataAttributeType),
+            attribute("createdAt", type: .dateAttributeType),
+            // -1 means the attempt was saved without stroke comparison.
+            attribute("score", type: .doubleAttributeType, defaultValue: -1.0)
+        ]
+
+        let studyDayEntity = NSEntityDescription()
+        studyDayEntity.name = "StudyDay"
+        studyDayEntity.managedObjectClassName = NSStringFromClass(StudyDay.self)
+        studyDayEntity.properties = [
+            attribute("id", type: .UUIDAttributeType),
+            attribute("day", type: .dateAttributeType),
+            attribute("seconds", type: .integer32AttributeType, defaultValue: 0)
+        ]
+
+        let memoryEntity = NSEntityDescription()
+        memoryEntity.name = "TutorMemory"
+        memoryEntity.managedObjectClassName = NSStringFromClass(TutorMemory.self)
+        memoryEntity.properties = [
+            attribute("id", type: .UUIDAttributeType),
+            attribute("kind", type: .stringAttributeType),
+            attribute("content", type: .stringAttributeType),
+            attribute("source", type: .stringAttributeType, defaultValue: "learner"),
             attribute("createdAt", type: .dateAttributeType)
         ]
 
@@ -312,10 +364,26 @@ enum AccountModel {
         accountEntity.properties.append(accountWriting)
         writingEntity.properties.append(writingAccount)
 
+        for (name, entity) in [("studyDays", studyDayEntity), ("memories", memoryEntity)] {
+            let owned = relationship(name, to: entity, deleteRule: .cascadeDeleteRule)
+            let owner = relationship(
+                "account",
+                to: accountEntity,
+                deleteRule: .nullifyDeleteRule,
+                optional: false,
+                maximumCount: 1
+            )
+            owned.inverseRelationship = owner
+            owner.inverseRelationship = owned
+            accountEntity.properties.append(owned)
+            entity.properties.append(owner)
+        }
+
+        // Deleting a word keeps the learner's answer history for progress.
         let vocabularyAttempts = relationship(
             "attempts",
             to: attemptEntity,
-            deleteRule: .cascadeDeleteRule
+            deleteRule: .nullifyDeleteRule
         )
         let attemptVocabulary = relationship(
             "vocabularyItem",
@@ -356,7 +424,9 @@ enum AccountModel {
             vocabularyEntity,
             homeworkEntity,
             attemptEntity,
-            writingEntity
+            writingEntity,
+            studyDayEntity,
+            memoryEntity
         ]
         return model
     }

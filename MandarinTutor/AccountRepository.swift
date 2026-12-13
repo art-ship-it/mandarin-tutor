@@ -11,6 +11,23 @@ struct AccountDataExport: Codable {
     let homework: [ExportedHomeworkAssignment]
     let studyAttempts: [ExportedStudyAttempt]
     let characterPractices: [ExportedCharacterPractice]
+    // Added after version 2 shipped, so older backups may not contain them.
+    var studyDays: [ExportedStudyDay]? = nil
+    var memories: [ExportedTutorMemory]? = nil
+}
+
+struct ExportedStudyDay: Codable {
+    let id: UUID
+    let day: Date
+    let seconds: Int32
+}
+
+struct ExportedTutorMemory: Codable {
+    let id: UUID
+    let kind: String
+    let content: String
+    let source: String
+    let createdAt: Date
 }
 
 struct ExportedLearnerProfile: Codable {
@@ -78,6 +95,7 @@ struct ExportedHomeworkAssignment: Codable {
     let dueAt: Date?
     let completedAt: Date?
     let score: Double
+    var resultJSON: Data? = nil
 }
 
 struct ExportedStudyAttempt: Codable {
@@ -98,6 +116,7 @@ struct ExportedCharacterPractice: Codable {
     let meaning: String
     let drawingData: Data
     let createdAt: Date
+    var score: Double? = nil
 }
 
 struct AccountBackupImportSummary {
@@ -209,10 +228,30 @@ final class AccountRepository: ObservableObject {
         return account
     }
 
-    func authenticate(accountID: UUID, pin: String) throws -> Bool {
+    /// Checks a PIN. After five wrong attempts in a row the profile is locked for
+    /// a short, growing period so that PINs cannot be guessed quickly.
+    func authenticate(accountID: UUID, pin: String, now: Date = Date()) throws -> Bool {
         guard let account = try findAccount(accountID) else { throw AccountError.accountNotFound }
+        if let lockedUntil = account.pinLockedUntil, lockedUntil > now {
+            throw AccountError.tooManyAttempts(
+                seconds: max(1, Int(lockedUntil.timeIntervalSince(now).rounded(.up)))
+            )
+        }
         let candidate = try PINHasher.digest(pin: pin, salt: account.pinSalt)
-        return PINHasher.matches(candidate, digest: account.pinDigest)
+        let matches = PINHasher.matches(candidate, digest: account.pinDigest)
+        if matches {
+            account.failedPINAttempts = 0
+            account.pinLockedUntil = nil
+        } else {
+            account.failedPINAttempts = Int16(min(Int(account.failedPINAttempts) + 1, 100))
+            let excess = Int(account.failedPINAttempts) - 5
+            if excess >= 0 {
+                let delay = min(30 * (1 << min(excess, 5)), 900)
+                account.pinLockedUntil = now.addingTimeInterval(TimeInterval(delay))
+            }
+        }
+        if context.hasChanges { try context.save() }
+        return matches
     }
 
     func updateLearningPreferences(
@@ -429,7 +468,8 @@ final class AccountRepository: ObservableObject {
                 createdAt: $0.createdAt,
                 dueAt: $0.dueAt,
                 completedAt: $0.completedAt,
-                score: $0.score
+                score: $0.score,
+                resultJSON: $0.resultJSON
             )
         }
 
@@ -459,6 +499,27 @@ final class AccountRepository: ObservableObject {
                 pinyin: $0.pinyin,
                 meaning: $0.meaning,
                 drawingData: $0.drawingData,
+                createdAt: $0.createdAt,
+                score: $0.score
+            )
+        }
+
+        let dayRequest = NSFetchRequest<StudyDay>(entityName: "StudyDay")
+        dayRequest.predicate = accountPredicate
+        dayRequest.sortDescriptors = [NSSortDescriptor(key: "day", ascending: true)]
+        let studyDays = try context.fetch(dayRequest).map {
+            ExportedStudyDay(id: $0.id, day: $0.day, seconds: $0.seconds)
+        }
+
+        let memoryRequest = NSFetchRequest<TutorMemory>(entityName: "TutorMemory")
+        memoryRequest.predicate = accountPredicate
+        memoryRequest.sortDescriptors = [NSSortDescriptor(key: "createdAt", ascending: true)]
+        let memories = try context.fetch(memoryRequest).map {
+            ExportedTutorMemory(
+                id: $0.id,
+                kind: $0.kind,
+                content: $0.content,
+                source: $0.source,
                 createdAt: $0.createdAt
             )
         }
@@ -488,7 +549,9 @@ final class AccountRepository: ObservableObject {
             vocabulary: vocabulary,
             homework: homework,
             studyAttempts: studyAttempts,
-            characterPractices: characterPractices
+            characterPractices: characterPractices,
+            studyDays: studyDays,
+            memories: memories
         )
     }
 
@@ -632,6 +695,7 @@ final class AccountRepository: ObservableObject {
                 object.dueAt = item.dueAt
                 object.completedAt = item.completedAt
                 object.score = item.score
+                object.resultJSON = item.resultJSON ?? Data()
                 object.account = account
             }
 
@@ -669,6 +733,39 @@ final class AccountRepository: ObservableObject {
                 object.pinyin = item.pinyin
                 object.meaning = item.meaning
                 object.drawingData = item.drawingData
+                object.createdAt = item.createdAt
+                object.score = item.score ?? -1
+                object.account = account
+            }
+
+            for item in backup.studyDays ?? [] {
+                let request = NSFetchRequest<StudyDay>(entityName: "StudyDay")
+                request.fetchLimit = 1
+                request.predicate = NSPredicate(
+                    format: "id == %@ AND account == %@",
+                    item.id as NSUUID,
+                    account
+                )
+                let object = try context.fetch(request).first ?? StudyDay(context: context)
+                object.id = item.id
+                object.day = item.day
+                object.seconds = item.seconds
+                object.account = account
+            }
+
+            for item in backup.memories ?? [] {
+                let request = NSFetchRequest<TutorMemory>(entityName: "TutorMemory")
+                request.fetchLimit = 1
+                request.predicate = NSPredicate(
+                    format: "id == %@ AND account == %@",
+                    item.id as NSUUID,
+                    account
+                )
+                let object = try context.fetch(request).first ?? TutorMemory(context: context)
+                object.id = item.id
+                object.kind = item.kind
+                object.content = item.content
+                object.source = item.source
                 object.createdAt = item.createdAt
                 object.account = account
             }
@@ -755,6 +852,17 @@ final class AccountRepository: ObservableObject {
                   !$0.character.isEmpty && $0.character.count <= 20
                       && $0.pinyin.count <= 200 && $0.meaning.count <= 2_000
                       && $0.drawingData.count <= 5_000_000
+                      && ($0.score == nil || (-1...1).contains($0.score ?? -1))
+              }),
+              backup.homework.allSatisfy({ ($0.resultJSON?.count ?? 0) <= 1_000_000 }),
+              uniqueIDs((backup.studyDays ?? []).map(\.id)),
+              uniqueIDs((backup.memories ?? []).map(\.id)),
+              (backup.studyDays ?? []).allSatisfy({ (0...86_400).contains($0.seconds) }),
+              (backup.memories ?? []).allSatisfy({
+                  TutorMemoryKind(rawValue: $0.kind) != nil
+                      && ["learner", "tutor"].contains($0.source)
+                      && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                      && $0.content.count <= 300
               }) else {
             return false
         }
@@ -789,6 +897,7 @@ final class AccountRepository: ObservableObject {
 }
 
 enum AccountError: LocalizedError {
+    case tooManyAttempts(seconds: Int)
     case emptyName
     case invalidPIN
     case accountNotFound
@@ -803,6 +912,8 @@ enum AccountError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
+        case .tooManyAttempts(let seconds):
+            return "Too many incorrect PINs. Try again in \(seconds) seconds."
         case .emptyName:
             return "Enter a name for this profile."
         case .invalidPIN:

@@ -246,6 +246,8 @@ struct AIHomeworkQuestion: Codable, Equatable {
     let choices: [String]
     let correctAnswer: String
     let explanation: String
+    /// Set for dictionary homework so answers update the word's review schedule.
+    var vocabularyItemID: UUID? = nil
 }
 
 struct AIHomeworkPayload: Codable, Equatable {

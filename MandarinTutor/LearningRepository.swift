@@ -43,6 +43,35 @@ struct HomeworkVocabularyAnswer {
     let isCorrect: Bool
 }
 
+enum TutorMemoryKind: String, CaseIterable, Identifiable {
+    case goal
+    case interest
+    case strength
+    case weakness
+    case note
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .goal: return "Goal"
+        case .interest: return "Interest"
+        case .strength: return "Strength"
+        case .weakness: return "Difficulty"
+        case .note: return "Note"
+        }
+    }
+}
+
+/// One marked answer in a finished assignment.
+struct HomeworkResultLine: Codable, Equatable {
+    let prompt: String
+    let yourAnswer: String
+    let correctAnswer: String
+    let explanation: String
+    let isCorrect: Bool
+}
+
 struct DictationAnswer {
     let itemID: UUID
     let answer: String
@@ -91,7 +120,6 @@ final class LearningRepository: ObservableObject {
         let request = NSFetchRequest<VocabularyItem>(entityName: "VocabularyItem")
         request.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
             NSPredicate(format: "account == %@", account),
-            NSPredicate(format: "status != %@", VocabularyStatus.mastered.rawValue),
             NSPredicate(format: "nextReviewAt <= %@", now as NSDate)
         ])
         request.sortDescriptors = [NSSortDescriptor(key: "nextReviewAt", ascending: true)]
@@ -203,7 +231,10 @@ final class LearningRepository: ObservableObject {
             throw LearningError.vocabularyNotFound
         }
         item.status = status.rawValue
-        if status != .mastered {
+        if status == .mastered {
+            // Mastered words still come back, just much later.
+            item.nextReviewAt = Calendar.current.date(byAdding: .day, value: 30, to: now) ?? now
+        } else {
             item.correctStreak = 0
             item.nextReviewAt = now
         }
@@ -245,14 +276,9 @@ final class LearningRepository: ObservableObject {
               !answers.isEmpty else {
             throw LearningError.invalidHomeworkAnswers
         }
-        let items = try expectedWords.map { word in
-            guard let item = try findVocabulary(word.id, account: account) else {
-                throw LearningError.vocabularyNotFound
-            }
-            return item
-        }
-
-        for (item, answer) in zip(items, answers) {
+        for (word, answer) in zip(expectedWords, answers) {
+            // A word deleted since the homework was set has no schedule to update.
+            guard let item = try findVocabulary(word.id, account: account) else { continue }
             recordReview(item, account: account, answer: answer.answer, wasCorrect: answer.isCorrect, now: now)
         }
 
@@ -283,19 +309,13 @@ final class LearningRepository: ObservableObject {
               Set(expectedIDs).count == expectedIDs.count else {
             throw LearningError.invalidHomeworkAnswers
         }
-        let items = try expectedWords.map { word in
-            guard let item = try findVocabulary(word.id, account: account) else {
-                throw LearningError.vocabularyNotFound
-            }
-            return (word, item)
-        }
-
         var correctCount = 0
-        for ((word, item), answer) in zip(items, answers) {
+        for (word, answer) in zip(expectedWords, answers) {
             let normalizedAnswer = answer.answer.filter { !$0.isWhitespace }
             let acceptedAnswers = [word.simplified, word.traditional ?? ""].filter { !$0.isEmpty }
             let isCorrect = acceptedAnswers.contains(normalizedAnswer)
             if isCorrect { correctCount += 1 }
+            guard let item = try findVocabulary(word.id, account: account) else { continue }
             recordReview(
                 item,
                 account: account,
@@ -327,10 +347,13 @@ final class LearningRepository: ObservableObject {
         item.lastReviewedAt = now
         let cleanAnswer = answer.trimmingCharacters(in: .whitespacesAndNewlines)
         if wasCorrect {
+            let wasAlreadyMastered = item.correctStreak >= 4
             item.correctStreak = Int16(min(Int(item.correctStreak) + 1, 4))
             item.status = item.correctStreak >= 4 ? VocabularyStatus.mastered.rawValue : VocabularyStatus.learning.rawValue
             let intervalDays: [Int] = [1, 3, 7, 14]
-            let interval = intervalDays[min(Int(item.correctStreak) - 1, intervalDays.count - 1)]
+            let interval = wasAlreadyMastered
+                ? 45
+                : intervalDays[min(Int(item.correctStreak) - 1, intervalDays.count - 1)]
             item.nextReviewAt = Calendar.current.date(byAdding: .day, value: interval, to: now) ?? now
         } else {
             item.correctStreak = 0
@@ -348,6 +371,54 @@ final class LearningRepository: ObservableObject {
         attempt.occurredAt = now
         attempt.account = account
         attempt.vocabularyItem = item
+    }
+
+    func vocabularyItem(for accountID: UUID, simplified: String) throws -> VocabularyItem? {
+        guard let account = try findAccount(accountID) else { throw AccountError.accountNotFound }
+        let request = NSFetchRequest<VocabularyItem>(entityName: "VocabularyItem")
+        request.fetchLimit = 1
+        request.predicate = NSPredicate(
+            format: "account == %@ AND simplified ==[cd] %@",
+            account,
+            simplified.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+        return try context.fetch(request).first
+    }
+
+    func vocabularyHeadwords(for accountID: UUID) throws -> Set<String> {
+        Set(try vocabulary(for: accountID).map(\.simplified))
+    }
+
+    func deleteVocabulary(itemID: UUID, accountID: UUID) throws {
+        guard let account = try findAccount(accountID),
+              let item = try findVocabulary(itemID, account: account) else {
+            throw LearningError.vocabularyNotFound
+        }
+        context.delete(item)
+        try save()
+    }
+
+    func deleteHomework(assignmentID: UUID, accountID: UUID) throws {
+        guard let account = try findAccount(accountID),
+              let assignment = try findHomework(assignmentID, account: account) else {
+            throw LearningError.homeworkNotFound
+        }
+        context.delete(assignment)
+        try save()
+    }
+
+    /// Keeps the answers of a finished assignment so they can be reviewed later.
+    func saveHomeworkResult(
+        _ lines: [HomeworkResultLine],
+        assignmentID: UUID,
+        accountID: UUID
+    ) throws {
+        guard let account = try findAccount(accountID),
+              let assignment = try findHomework(assignmentID, account: account) else {
+            throw LearningError.homeworkNotFound
+        }
+        assignment.resultJSON = try JSONEncoder().encode(Array(lines.prefix(80)))
+        try save()
     }
 
     @discardableResult
@@ -374,6 +445,7 @@ final class LearningRepository: ObservableObject {
         assignment.createdAt = Date()
         assignment.dueAt = dueAt
         assignment.score = 0
+        assignment.resultJSON = Data()
         assignment.account = account
         try save()
         return assignment
@@ -440,7 +512,6 @@ final class LearningRepository: ObservableObject {
             "VocabularyItem",
             predicate: NSCompoundPredicate(andPredicateWithSubpredicates: [
                 accountPredicate,
-                NSPredicate(format: "status != %@", VocabularyStatus.mastered.rawValue),
                 NSPredicate(format: "nextReviewAt <= %@", now as NSDate)
             ])
         )
@@ -496,7 +567,6 @@ final class LearningRepository: ObservableObject {
             "VocabularyItem",
             predicate: NSCompoundPredicate(andPredicateWithSubpredicates: [
                 accountPredicate,
-                NSPredicate(format: "status != %@", VocabularyStatus.mastered.rawValue),
                 NSPredicate(format: "nextReviewAt <= %@", Date() as NSDate)
             ])
         )
@@ -524,6 +594,18 @@ final class LearningRepository: ObservableObject {
             "Teaching approach: \(account.teachingMode).",
             "Structured progress: \(masteredCount) vocabulary \(vocabularyCountLabel) currently marked known; \(difficultCount) marked difficult; \(dueCount) reviews currently due; \(writingPracticeCount) character writing practices saved without automated scoring."
         ]
+        // Memories come early so the length limit never cuts them off.
+        let remembered = try memories(for: accountID).prefix(10)
+        if !remembered.isEmpty {
+            let lines = remembered.map { memory -> String in
+                let kind = TutorMemoryKind(rawValue: memory.kind)?.title ?? "Note"
+                return "\(kind): \(memory.content.prefix(120))"
+            }
+            contextLines.append("What the learner has asked you to remember: \(lines.joined(separator: "; ")).")
+        }
+        if let guidance = try difficultyGuidance(for: accountID) {
+            contextLines.append(guidance)
+        }
         if !masteredWords.isEmpty {
             contextLines.append("Vocabulary currently marked as known: \(masteredWords.map { memorySummary(for: $0) }.joined(separator: "; ")).")
         }
@@ -535,6 +617,126 @@ final class LearningRepository: ObservableObject {
         }
         contextLines.append("Treat this as a short summary, not proof of mastery. Ask the learner questions and update confidence from their actual answers.")
         return String(contextLines.joined(separator: "\n").prefix(2_000))
+    }
+
+    /// Tells the tutor how hard to pitch material, from recent marked answers.
+    func difficultyGuidance(for accountID: UUID) throws -> String? {
+        guard let accuracy = try recentAccuracy(for: accountID) else { return nil }
+        let percent = Int((accuracy.fraction * 100).rounded())
+        let advice: String
+        if accuracy.fraction >= 0.85 {
+            advice = "Stretch the learner slightly: longer sentences and a few new words."
+        } else if accuracy.fraction < 0.6 {
+            advice = "Ease off: shorter sentences, more repetition and more support."
+        } else {
+            advice = "Keep the current difficulty."
+        }
+        return "Recent accuracy: \(percent)% over \(accuracy.count) answers. \(advice)"
+    }
+
+    /// The share of correct answers among the latest ones, once there are enough
+    /// of them to mean something.
+    func recentAccuracy(for accountID: UUID, sample: Int = 30) throws -> (fraction: Double, count: Int)? {
+        guard let account = try findAccount(accountID) else { throw AccountError.accountNotFound }
+        let request = NSFetchRequest<StudyAttempt>(entityName: "StudyAttempt")
+        request.fetchLimit = sample
+        request.predicate = NSPredicate(format: "account == %@", account)
+        request.sortDescriptors = [NSSortDescriptor(key: "occurredAt", ascending: false)]
+        let attempts = try context.fetch(request)
+        guard attempts.count >= 10 else { return nil }
+        let correct = attempts.filter(\.isCorrect).count
+        return (Double(correct) / Double(attempts.count), attempts.count)
+    }
+
+    // MARK: - Long-term tutor memory
+
+    func memories(for accountID: UUID) throws -> [TutorMemory] {
+        guard let account = try findAccount(accountID) else { throw AccountError.accountNotFound }
+        let request = NSFetchRequest<TutorMemory>(entityName: "TutorMemory")
+        request.predicate = NSPredicate(format: "account == %@", account)
+        request.sortDescriptors = [NSSortDescriptor(key: "createdAt", ascending: false)]
+        return try context.fetch(request)
+    }
+
+    /// Returns nil when the same thing is already remembered.
+    @discardableResult
+    func addMemory(
+        for accountID: UUID,
+        kind: TutorMemoryKind,
+        content: String,
+        source: String = "learner",
+        now: Date = Date()
+    ) throws -> TutorMemory? {
+        guard let account = try findAccount(accountID) else { throw AccountError.accountNotFound }
+        let clean = String(content.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300))
+        guard !clean.isEmpty else { return nil }
+        let existing = try memories(for: accountID)
+        if existing.contains(where: { $0.content.localizedCaseInsensitiveCompare(clean) == .orderedSame }) {
+            return nil
+        }
+        // Keep the list short enough to read and to send with a request.
+        for old in existing.dropFirst(49) {
+            context.delete(old)
+        }
+        let memory = TutorMemory(context: context)
+        memory.id = UUID()
+        memory.kind = kind.rawValue
+        memory.content = clean
+        memory.source = source
+        memory.createdAt = now
+        memory.account = account
+        try save()
+        return memory
+    }
+
+    func deleteMemory(memoryID: UUID, accountID: UUID) throws {
+        guard let memory = try memories(for: accountID).first(where: { $0.id == memoryID }) else { return }
+        context.delete(memory)
+        try save()
+    }
+
+    // MARK: - Study time
+
+    /// Adds practice time to the day it happened on.
+    func recordStudyTime(
+        for accountID: UUID,
+        seconds: Int,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) throws {
+        guard seconds > 0 else { return }
+        guard let account = try findAccount(accountID) else { throw AccountError.accountNotFound }
+        let day = calendar.startOfDay(for: now)
+        let request = NSFetchRequest<StudyDay>(entityName: "StudyDay")
+        request.fetchLimit = 1
+        request.predicate = NSPredicate(format: "account == %@ AND day == %@", account, day as NSDate)
+        let record: StudyDay
+        if let existing = try context.fetch(request).first {
+            record = existing
+        } else {
+            record = StudyDay(context: context)
+            record.id = UUID()
+            record.day = day
+            record.seconds = 0
+            record.account = account
+        }
+        record.seconds = Int32(min(Int(record.seconds) + seconds, 86_400))
+        try save()
+    }
+
+    func studySeconds(
+        for accountID: UUID,
+        on date: Date = Date(),
+        calendar: Calendar = .current
+    ) throws -> Int {
+        guard let account = try findAccount(accountID) else { throw AccountError.accountNotFound }
+        let request = NSFetchRequest<StudyDay>(entityName: "StudyDay")
+        request.predicate = NSPredicate(
+            format: "account == %@ AND day == %@",
+            account,
+            calendar.startOfDay(for: date) as NSDate
+        )
+        return try context.fetch(request).reduce(0) { $0 + Int($1.seconds) }
     }
 
     private func memorySummary(for item: VocabularyItem) -> String {
@@ -571,7 +773,8 @@ final class LearningRepository: ObservableObject {
         character: String,
         pinyin: String,
         meaning: String,
-        drawingData: Data
+        drawingData: Data,
+        score: Double = -1
     ) throws -> CharacterPractice {
         guard let account = try findAccount(accountID) else { throw AccountError.accountNotFound }
         let cleanCharacter = character.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -593,6 +796,7 @@ final class LearningRepository: ObservableObject {
         practice.meaning = cleanMeaning
         practice.drawingData = drawingData
         practice.createdAt = Date()
+        practice.score = score < 0 ? -1 : min(score, 1)
         practice.account = account
         try save()
         return practice
