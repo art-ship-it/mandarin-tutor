@@ -26,16 +26,10 @@ final class AccountIsolationTests: XCTestCase {
     }
 
     func testSQLiteStorePersistsLearnerDataAfterControllerRecreation() throws {
-        let directory = FileManager.default.temporaryDirectory
+        let storeURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("MandarinTutorTests-\(UUID().uuidString)", isDirectory: true)
-        let storeURL = directory.appendingPathComponent("Accounts.sqlite")
-        do {
-            try verifySQLiteStoreReopens(at: storeURL)
-        } catch {
-            try? FileManager.default.removeItem(at: directory)
-            throw error
-        }
-        try FileManager.default.removeItem(at: directory)
+            .appendingPathComponent("Accounts.sqlite")
+        try verifySQLiteStoreReopens(at: storeURL)
     }
 
     private func verifySQLiteStoreReopens(at storeURL: URL) throws {
