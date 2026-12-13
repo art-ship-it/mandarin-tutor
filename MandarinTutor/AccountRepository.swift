@@ -730,12 +730,12 @@ final class AccountRepository: ObservableObject {
                       && ["upcoming", "inProgress", "completed"].contains($0.status)
                       && (0...1).contains($0.score)
               }),
-              backup.studyAttempts.allSatisfy({
-                  $0.category.count <= 100 && $0.answer.count <= 2_000
-                      && $0.expectedAnswer.count <= 2_000
-                      && (0...1).contains($0.score)
-                      && ($0.vocabularyItemID == nil || backup.vocabulary.contains {
-                          $0.id == $0.vocabularyItemID
+              backup.studyAttempts.allSatisfy({ attempt in
+                  attempt.category.count <= 100 && attempt.answer.count <= 2_000
+                      && attempt.expectedAnswer.count <= 2_000
+                      && (0...1).contains(attempt.score)
+                      && (attempt.vocabularyItemID == nil || backup.vocabulary.contains { item in
+                          item.id == attempt.vocabularyItemID
                       })
               }),
               backup.characterPractices.allSatisfy({
