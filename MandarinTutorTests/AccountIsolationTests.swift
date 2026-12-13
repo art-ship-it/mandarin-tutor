@@ -204,6 +204,13 @@ final class AccountIsolationTests: XCTestCase {
         )
 
         _ = try learning.addVocabulary(for: target.id, simplified: "水", pinyin: "shuǐ", meaning: "water")
+        let targetTea = try learning.addVocabulary(
+            for: target.id,
+            simplified: "茶",
+            pinyin: "chá",
+            meaning: "a tea plant"
+        )
+        XCTAssertNotEqual(targetTea.id, sourceWord.id)
         let backupURL = try repository.exportFile(for: source.id)
         defer { try? FileManager.default.removeItem(at: backupURL) }
         let backupData = try Data(contentsOf: backupURL)
@@ -222,6 +229,8 @@ final class AccountIsolationTests: XCTestCase {
         XCTAssertEqual(targetExport.profile.learningLevel, "Elementary")
         XCTAssertEqual(targetExport.profile.preferredLanguage, "Bilingual")
         XCTAssertEqual(targetExport.vocabulary.map(\.simplified).sorted(), ["水", "茶"])
+        XCTAssertEqual(targetExport.vocabulary.filter { $0.simplified == "茶" }.count, 1)
+        XCTAssertEqual(targetExport.vocabulary.first { $0.simplified == "茶" }?.id, sourceWord.id)
         XCTAssertEqual(targetExport.conversations.count, 1)
         XCTAssertEqual(targetExport.conversations.first?.messages.count, 2)
         XCTAssertEqual(targetExport.homework.count, 1)

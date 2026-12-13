@@ -579,7 +579,20 @@ final class AccountRepository: ObservableObject {
                     item.id as NSUUID,
                     account
                 )
-                let object = try context.fetch(request).first ?? VocabularyItem(context: context)
+                let existingByID = try context.fetch(request).first
+                let object: VocabularyItem
+                if let existingByID {
+                    object = existingByID
+                } else {
+                    let sameWordRequest = NSFetchRequest<VocabularyItem>(entityName: "VocabularyItem")
+                    sameWordRequest.fetchLimit = 1
+                    sameWordRequest.predicate = NSPredicate(
+                        format: "simplified ==[cd] %@ AND account == %@",
+                        item.simplified,
+                        account
+                    )
+                    object = try context.fetch(sameWordRequest).first ?? VocabularyItem(context: context)
+                }
                 object.id = item.id
                 object.simplified = item.simplified
                 object.traditional = item.traditional ?? ""
