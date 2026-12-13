@@ -1,5 +1,6 @@
 import AVFoundation
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct AISettingsView: View {
     @Environment(\.dismiss) private var dismiss
@@ -27,6 +28,9 @@ struct AISettingsView: View {
     @State private var isLoadingModels = false
     @State private var isTestingConnection = false
     @State private var exportURL: URL?
+    @State private var isImportingBackup = false
+    @State private var isConfirmingBackupImport = false
+    @State private var pendingBackupData: Data?
     @State private var notice: String?
     @State private var errorMessage: String?
 
@@ -171,6 +175,13 @@ struct AISettingsView: View {
                     }
                 }
 
+                Section("Restore from backup") {
+                    Text("Merge a Mandarin Tutor JSON backup into this profile. Matching record IDs are updated; other saved records remain. The current profile name, PIN, and API key are preserved. Imported learning and AI preferences replace this profile’s preferences.")
+                    Button("Choose backup file") {
+                        isImportingBackup = true
+                    }
+                }
+
                 Section("Study reminders") {
                     Toggle("Enable local reminders", isOn: $remindersEnabled)
                     DatePicker("Daily reminder time", selection: $reminderTime, displayedComponents: .hourAndMinute)
@@ -220,6 +231,22 @@ struct AISettingsView: View {
                     Button("Done") { dismiss() }
                 }
             }
+            .fileImporter(
+                isPresented: $isImportingBackup,
+                allowedContentTypes: [.json],
+                allowsMultipleSelection: false,
+                onCompletion: loadBackupFile
+            )
+            .confirmationDialog(
+                "Restore this backup?",
+                isPresented: $isConfirmingBackupImport,
+                titleVisibility: .visible
+            ) {
+                Button("Merge into this profile", role: .destructive, action: importBackup)
+                Button("Cancel", role: .cancel) { pendingBackupData = nil }
+            } message: {
+                Text("This imports the selected learner’s learning records and replaces this profile’s learning preferences. Your profile name, PIN, and OpenRouter key are not changed.")
+            }
         }
         .task {
             loadModelSettings()
@@ -265,6 +292,59 @@ struct AISettingsView: View {
         } catch {
             notice = nil
             errorMessage = "Could not create the profile export: \(error.localizedDescription)"
+        }
+    }
+
+    private func loadBackupFile(_ result: Result<[URL], Error>) {
+        do {
+            guard let url = try result.get().first else { return }
+            let hasSecurityScope = url.startAccessingSecurityScopedResource()
+            defer {
+                if hasSecurityScope {
+                    url.stopAccessingSecurityScopedResource()
+                }
+            }
+            let data = try Data(contentsOf: url)
+            guard data.count <= 50 * 1_024 * 1_024 else {
+                throw AccountBackupError.tooLarge
+            }
+            pendingBackupData = data
+            isConfirmingBackupImport = true
+            errorMessage = nil
+        } catch {
+            pendingBackupData = nil
+            errorMessage = "Could not read the backup file: \(error.localizedDescription)"
+        }
+    }
+
+    private func importBackup() {
+        guard let pendingBackupData else { return }
+        self.pendingBackupData = nil
+        do {
+            let summary = try accounts.importBackup(pendingBackupData, into: accountID)
+            loadModelSettings()
+            notice = "Restored \(summary.recordCount) learning records. Profile name, PIN, and API key were preserved."
+            errorMessage = nil
+            Task {
+                do {
+                    guard let account = accounts.accounts.first(where: { $0.id == accountID }) else {
+                        throw AccountError.accountNotFound
+                    }
+                    let assignments = try learning.homework(for: accountID)
+                    _ = try await StudyReminderScheduler.shared.synchronize(
+                        accountID: accountID,
+                        enabled: account.remindersEnabled,
+                        hour: Int(account.reminderHour),
+                        minute: Int(account.reminderMinute),
+                        assignments: assignments
+                    )
+                } catch {
+                    errorMessage = "Backup data was restored, but reminders could not be rescheduled: \(error.localizedDescription)"
+                }
+            }
+        } catch {
+            errorMessage = "Could not restore the backup: \(error.localizedDescription)"
+            notice = nil
         }
     }
 

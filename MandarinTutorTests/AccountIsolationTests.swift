@@ -161,6 +161,93 @@ final class AccountIsolationTests: XCTestCase {
         XCTAssertFalse(json.contains("水"))
     }
 
+    func testBackupImportMergesIntoOnlyTheSelectedProfileAndIsIdempotent() throws {
+        let source = try repository.createAccount(name: "Source learner", pin: "1234")
+        let target = try repository.createAccount(name: "Target learner", pin: "5678")
+        let sourceWord = try learning.addVocabulary(
+            for: source.id,
+            simplified: "茶",
+            pinyin: "chá",
+            meaning: "tea"
+        )
+        _ = try repository.createSession(for: source.id, title: "Tea practice")
+        let sourceSession = try XCTUnwrap(repository.sessions(for: source.id).first)
+        _ = try repository.createMessage(in: sourceSession.id, for: source.id, role: "user", content: "茶 means what?")
+        _ = try repository.createMessage(in: sourceSession.id, for: source.id, role: "assistant", content: "Tea.")
+        _ = try learning.createHomework(
+            for: source.id,
+            title: "Tea review",
+            category: "vocabulary",
+            instructions: "Review 茶.",
+            payloadJSON: Data("[]".utf8)
+        )
+        try learning.reviewVocabulary(
+            itemID: sourceWord.id,
+            accountID: source.id,
+            answer: "tea",
+            wasCorrect: false
+        )
+        _ = try learning.saveWritingPractice(
+            for: source.id,
+            character: "茶",
+            pinyin: "chá",
+            meaning: "tea",
+            drawingData: Data([1, 2, 3])
+        )
+        try repository.updateLearningPreferences(
+            accountID: source.id,
+            level: "Elementary",
+            preferredLanguage: "Bilingual",
+            teachingMode: "revision",
+            dailyGoalMinutes: 25
+        )
+
+        _ = try learning.addVocabulary(for: target.id, simplified: "水", pinyin: "shuǐ", meaning: "water")
+        let backupURL = try repository.exportFile(for: source.id)
+        defer { try? FileManager.default.removeItem(at: backupURL) }
+        let backupData = try Data(contentsOf: backupURL)
+
+        let firstImport = try repository.importBackup(backupData, into: target.id)
+        XCTAssertEqual(firstImport.conversations, 1)
+        XCTAssertEqual(firstImport.vocabulary, 1)
+        XCTAssertEqual(firstImport.homework, 1)
+        XCTAssertEqual(firstImport.studyAttempts, 1)
+        XCTAssertEqual(firstImport.characterPractices, 1)
+        XCTAssertEqual(try repository.authenticate(accountID: target.id, pin: "5678"), true)
+        XCTAssertEqual(try repository.authenticate(accountID: target.id, pin: "1234"), false)
+
+        let targetExport = try repository.exportSnapshot(for: target.id)
+        XCTAssertEqual(targetExport.profile.displayName, "Target learner")
+        XCTAssertEqual(targetExport.profile.learningLevel, "Elementary")
+        XCTAssertEqual(targetExport.profile.preferredLanguage, "Bilingual")
+        XCTAssertEqual(targetExport.vocabulary.map(\.simplified).sorted(), ["水", "茶"])
+        XCTAssertEqual(targetExport.conversations.count, 1)
+        XCTAssertEqual(targetExport.conversations.first?.messages.count, 2)
+        XCTAssertEqual(targetExport.homework.count, 1)
+        XCTAssertEqual(targetExport.studyAttempts.count, 1)
+        XCTAssertEqual(targetExport.characterPractices.count, 1)
+        XCTAssertEqual(try learning.vocabulary(for: source.id).map(\.simplified), ["茶"])
+
+        _ = try repository.importBackup(backupData, into: target.id)
+        let repeatedImport = try repository.exportSnapshot(for: target.id)
+        XCTAssertEqual(repeatedImport.vocabulary.count, 2)
+        XCTAssertEqual(repeatedImport.conversations.count, 1)
+        XCTAssertEqual(repeatedImport.homework.count, 1)
+        XCTAssertEqual(repeatedImport.studyAttempts.count, 1)
+        XCTAssertEqual(repeatedImport.characterPractices.count, 1)
+    }
+
+    func testInvalidBackupIsRejectedWithoutChangingTheProfile() throws {
+        let learner = try repository.createAccount(name: "Learner", pin: "1234")
+        _ = try learning.addVocabulary(for: learner.id, simplified: "你", pinyin: "nǐ", meaning: "you")
+
+        XCTAssertThrowsError(try repository.importBackup(Data("{invalid".utf8), into: learner.id))
+        XCTAssertEqual(try learning.vocabulary(for: learner.id).map(\.simplified), ["你"])
+        XCTAssertThrowsError(try repository.importBackup(Data(repeating: 0, count: 50 * 1_024 * 1_024 + 1), into: learner.id)) {
+            XCTAssertEqual($0 as? AccountBackupError, .tooLarge)
+        }
+    }
+
     func testConversationMessagesCannotBeReadByAnotherAccount() throws {
         let mina = try repository.createAccount(name: "Mina", pin: "1234")
         let leo = try repository.createAccount(name: "Leo", pin: "5678")

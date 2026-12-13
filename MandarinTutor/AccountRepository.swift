@@ -100,6 +100,35 @@ struct ExportedCharacterPractice: Codable {
     let createdAt: Date
 }
 
+struct AccountBackupImportSummary {
+    let conversations: Int
+    let vocabulary: Int
+    let homework: Int
+    let studyAttempts: Int
+    let characterPractices: Int
+
+    var recordCount: Int {
+        conversations + vocabulary + homework + studyAttempts + characterPractices
+    }
+}
+
+enum AccountBackupError: LocalizedError, Equatable {
+    case invalidBackup
+    case unsupportedVersion
+    case tooLarge
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidBackup:
+            return "This backup is incomplete or invalid. No profile data was changed."
+        case .unsupportedVersion:
+            return "This backup uses an unsupported format version. No profile data was changed."
+        case .tooLarge:
+            return "This backup exceeds the 50 MB import limit."
+        }
+    }
+}
+
 @MainActor
 final class AccountRepository: ObservableObject {
     @Published private(set) var accounts: [Account] = []
@@ -473,6 +502,254 @@ final class AccountRepository: ObservableObject {
             .appendingPathComponent("mandarin-tutor-export-\(UUID().uuidString).json")
         try data.write(to: url, options: [.atomic, .completeFileProtection])
         return url
+    }
+
+    @discardableResult
+    func importBackup(_ data: Data, into accountID: UUID) throws -> AccountBackupImportSummary {
+        guard data.count <= 50 * 1_024 * 1_024 else { throw AccountBackupError.tooLarge }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let backup: AccountDataExport
+        do {
+            backup = try decoder.decode(AccountDataExport.self, from: data)
+        } catch {
+            throw AccountBackupError.invalidBackup
+        }
+        guard backup.schemaVersion == 2 else { throw AccountBackupError.unsupportedVersion }
+        guard Self.isValid(backup) else { throw AccountBackupError.invalidBackup }
+        guard let account = try findAccount(accountID) else { throw AccountError.accountNotFound }
+
+        try context.save()
+        do {
+            account.learningLevel = backup.profile.learningLevel
+            account.preferredLanguage = backup.profile.preferredLanguage
+            account.teachingMode = backup.profile.teachingMode
+            account.dailyGoalMinutes = backup.profile.dailyGoalMinutes
+            account.voiceInputLanguage = backup.profile.voiceInputLanguage
+            account.speechRate = backup.profile.speechRate
+            account.mandarinVoiceIdentifier = backup.profile.mandarinVoiceIdentifier
+            account.aiModel = backup.profile.aiModel
+            account.aiTemperature = backup.profile.aiTemperature
+            account.aiMaxTokens = backup.profile.aiMaxTokens
+            account.remindersEnabled = backup.profile.remindersEnabled
+            account.reminderHour = backup.profile.reminderHour
+            account.reminderMinute = backup.profile.reminderMinute
+
+            var sessionsByID: [UUID: TutorSession] = [:]
+            for conversation in backup.conversations {
+                let sessionRequest = NSFetchRequest<TutorSession>(entityName: "TutorSession")
+                sessionRequest.fetchLimit = 1
+                sessionRequest.predicate = NSPredicate(
+                    format: "id == %@ AND account == %@",
+                    conversation.id as NSUUID,
+                    account
+                )
+                let session = try context.fetch(sessionRequest).first ?? TutorSession(context: context)
+                session.id = conversation.id
+                session.createdAt = conversation.createdAt
+                session.title = conversation.title
+                session.mode = conversation.mode
+                session.summary = conversation.summary
+                session.account = account
+                sessionsByID[conversation.id] = session
+
+                for message in conversation.messages {
+                    let messageRequest = NSFetchRequest<TutorMessage>(entityName: "TutorMessage")
+                    messageRequest.fetchLimit = 1
+                    messageRequest.predicate = NSPredicate(
+                        format: "id == %@ AND session == %@",
+                        message.id as NSUUID,
+                        session
+                    )
+                    let object = try context.fetch(messageRequest).first ?? TutorMessage(context: context)
+                    object.id = message.id
+                    object.createdAt = message.createdAt
+                    object.role = message.role
+                    object.content = message.content
+                    object.session = session
+                }
+            }
+
+            var vocabularyByID: [UUID: VocabularyItem] = [:]
+            for item in backup.vocabulary {
+                let request = NSFetchRequest<VocabularyItem>(entityName: "VocabularyItem")
+                request.fetchLimit = 1
+                request.predicate = NSPredicate(
+                    format: "id == %@ AND account == %@",
+                    item.id as NSUUID,
+                    account
+                )
+                let object = try context.fetch(request).first ?? VocabularyItem(context: context)
+                object.id = item.id
+                object.simplified = item.simplified
+                object.traditional = item.traditional ?? ""
+                object.pinyin = item.pinyin
+                object.meaning = item.meaning
+                object.partOfSpeech = item.partOfSpeech ?? ""
+                object.topic = item.topic ?? ""
+                object.exampleSentence = item.exampleSentence
+                object.exampleTranslation = item.exampleTranslation
+                object.notes = item.notes
+                object.status = item.status
+                object.createdAt = item.createdAt
+                object.nextReviewAt = item.nextReviewAt
+                object.lastReviewedAt = item.lastReviewedAt
+                object.reviewCount = item.reviewCount
+                object.correctStreak = item.correctStreak
+                object.account = account
+                vocabularyByID[item.id] = object
+            }
+
+            for item in backup.homework {
+                let request = NSFetchRequest<HomeworkAssignment>(entityName: "HomeworkAssignment")
+                request.fetchLimit = 1
+                request.predicate = NSPredicate(
+                    format: "id == %@ AND account == %@",
+                    item.id as NSUUID,
+                    account
+                )
+                let object = try context.fetch(request).first ?? HomeworkAssignment(context: context)
+                object.id = item.id
+                object.title = item.title
+                object.category = item.category
+                object.instructions = item.instructions
+                object.status = item.status
+                object.payloadJSON = item.payloadJSON
+                object.createdAt = item.createdAt
+                object.dueAt = item.dueAt
+                object.completedAt = item.completedAt
+                object.score = item.score
+                object.account = account
+            }
+
+            for item in backup.studyAttempts {
+                let request = NSFetchRequest<StudyAttempt>(entityName: "StudyAttempt")
+                request.fetchLimit = 1
+                request.predicate = NSPredicate(
+                    format: "id == %@ AND account == %@",
+                    item.id as NSUUID,
+                    account
+                )
+                let object = try context.fetch(request).first ?? StudyAttempt(context: context)
+                object.id = item.id
+                object.category = item.category
+                object.answer = item.answer
+                object.expectedAnswer = item.expectedAnswer
+                object.isCorrect = item.isCorrect
+                object.score = item.score
+                object.occurredAt = item.occurredAt
+                object.account = account
+                object.vocabularyItem = item.vocabularyItemID.flatMap { vocabularyByID[$0] }
+            }
+
+            for item in backup.characterPractices {
+                let request = NSFetchRequest<CharacterPractice>(entityName: "CharacterPractice")
+                request.fetchLimit = 1
+                request.predicate = NSPredicate(
+                    format: "id == %@ AND account == %@",
+                    item.id as NSUUID,
+                    account
+                )
+                let object = try context.fetch(request).first ?? CharacterPractice(context: context)
+                object.id = item.id
+                object.character = item.character
+                object.pinyin = item.pinyin
+                object.meaning = item.meaning
+                object.drawingData = item.drawingData
+                object.createdAt = item.createdAt
+                object.account = account
+            }
+
+            try context.save()
+            try reload()
+        } catch {
+            context.rollback()
+            throw error
+        }
+
+        return AccountBackupImportSummary(
+            conversations: backup.conversations.count,
+            vocabulary: backup.vocabulary.count,
+            homework: backup.homework.count,
+            studyAttempts: backup.studyAttempts.count,
+            characterPractices: backup.characterPractices.count
+        )
+    }
+
+    private static func isValid(_ backup: AccountDataExport) -> Bool {
+        let profile = backup.profile
+        guard !profile.displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              ["Beginner", "Elementary", "Intermediate", "Advanced"].contains(profile.learningLevel),
+              ["English", "Mandarin", "Bilingual"].contains(profile.preferredLanguage),
+              ["detailed", "conversation", "immersion", "revision", "exam"].contains(profile.teachingMode),
+              (5...120).contains(profile.dailyGoalMinutes),
+              ["mandarin", "english"].contains(profile.voiceInputLanguage),
+              (0.35...0.5).contains(profile.speechRate),
+              profile.mandarinVoiceIdentifier.count <= 200,
+              !profile.aiModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              (0...2).contains(profile.aiTemperature),
+              (64...4096).contains(profile.aiMaxTokens),
+              (0...23).contains(profile.reminderHour),
+              (0...59).contains(profile.reminderMinute) else {
+            return false
+        }
+
+        guard uniqueIDs(backup.conversations.map(\.id)),
+              uniqueIDs(backup.vocabulary.map(\.id)),
+              uniqueIDs(backup.homework.map(\.id)),
+              uniqueIDs(backup.studyAttempts.map(\.id)),
+              uniqueIDs(backup.characterPractices.map(\.id)) else {
+            return false
+        }
+        let allMessages = backup.conversations.flatMap(\.messages)
+        guard uniqueIDs(allMessages.map(\.id)),
+              uniqueIDs(backup.vocabulary.map(\.id)),
+              backup.conversations.allSatisfy({
+                  $0.title.count <= 300 && $0.mode.count <= 100 && $0.summary.count <= 10_000
+                      && $0.messages.allSatisfy {
+                          ["user", "assistant"].contains($0.role)
+                              && !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                              && $0.content.count <= 100_000
+                      }
+              }),
+              backup.vocabulary.allSatisfy({
+                  !$0.simplified.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                      && $0.simplified.count <= 100
+                      && $0.pinyin.count <= 200
+                      && !$0.meaning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                      && $0.meaning.count <= 2_000
+                      && VocabularyStatus(rawValue: $0.status) != nil
+                      && $0.reviewCount >= 0
+                      && $0.correctStreak >= 0
+              }),
+              backup.homework.allSatisfy({
+                  !$0.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                      && $0.title.count <= 300
+                      && $0.instructions.count <= 10_000
+                      && $0.payloadJSON.count <= 1_000_000
+                      && ["upcoming", "inProgress", "completed"].contains($0.status)
+                      && (0...1).contains($0.score)
+              }),
+              backup.studyAttempts.allSatisfy({
+                  $0.category.count <= 100 && $0.answer.count <= 2_000
+                      && $0.expectedAnswer.count <= 2_000
+                      && (0...1).contains($0.score)
+                      && ($0.vocabularyItemID == nil || backup.vocabulary.contains {
+                          $0.id == $0.vocabularyItemID
+                      })
+              }),
+              backup.characterPractices.allSatisfy({
+                  !$0.character.isEmpty && $0.character.count <= 20
+                      && $0.pinyin.count <= 200 && $0.meaning.count <= 2_000
+                      && $0.drawingData.count <= 5_000_000
+              }) else {
+            return false
+        }
+        return true
+    }
+
+    private static func uniqueIDs(_ ids: [UUID]) -> Bool {
+        Set(ids).count == ids.count
     }
 
     private func findAccount(_ accountID: UUID) throws -> Account? {
