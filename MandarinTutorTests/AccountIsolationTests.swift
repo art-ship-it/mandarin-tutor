@@ -768,6 +768,34 @@ final class AccountIsolationTests: XCTestCase {
         XCTAssertTrue(pageText[firstAnswerKeyPage...].joined().contains("这个答案的解释"))
     }
 
+    func testDictationWorksheetHidesCharactersUntilTheSeparateAnswerKey() throws {
+        let words = [
+            HomeworkVocabularyWord(
+                id: UUID(),
+                simplified: "苹果",
+                traditional: "蘋果",
+                pinyin: "píngguǒ",
+                meaning: "apple"
+            )
+        ]
+        let data = try DictationWorksheetPDFRenderer.makePDF(title: "Food dictation", words: words)
+        let document = try XCTUnwrap(PDFDocument(data: data))
+        let studentPage = try XCTUnwrap(document.page(at: 0)?.string)
+        let answerPage = try XCTUnwrap(document.page(at: 1)?.string)
+
+        XCTAssertEqual(document.pageCount, 2)
+        XCTAssertEqual(document.page(at: 0)?.bounds(for: .mediaBox).height ?? 0, 842, accuracy: 1)
+        XCTAssertTrue(studentPage.contains("Mandarin dictation"))
+        XCTAssertTrue(studentPage.contains("píngguǒ"))
+        XCTAssertTrue(studentPage.contains("apple"))
+        XCTAssertFalse(studentPage.contains("苹果"))
+        XCTAssertFalse(studentPage.contains("蘋果"))
+        XCTAssertTrue(answerPage.contains("Dictation answer key"))
+        XCTAssertTrue(answerPage.contains("苹果"))
+        XCTAssertTrue(answerPage.contains("蘋果"))
+        XCTAssertThrowsError(try DictationWorksheetPDFRenderer.makePDF(title: "Empty", words: []))
+    }
+
     func testStrokeOrderRepositoryLoadsBundledOrderedDataOffline() async throws {
         let entry = try await StrokeOrderRepository.shared.characterData(for: "你")
         let unsupported = try await StrokeOrderRepository.shared.characterData(for: "A")

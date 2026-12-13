@@ -18,7 +18,7 @@ The GitHub Actions IPA is unsigned and cannot be installed directly. Complete th
 - [ ] Generate, save, complete, and reopen AI homework. Verify wrong-answer explanations, scores, deadlines, dictation answer hiding, and saved attempts.
 - [ ] Open guided lessons, reading passages, and listening practice in airplane mode; test pinyin/translation controls, playback/replay, and comprehension answers.
 - [ ] Use Apple Pencil and finger input in portrait and landscape. Look up supported characters offline, follow the displayed stroke paths, save a drawing, and restore it from history. Confirm the app does not claim to score handwriting or tones.
-- [ ] Export vocabulary, homework, and handwriting PDFs. Inspect Chinese glyphs, A4 page bounds, pagination, student/answer-key separation, share sheet, and AirPrint output.
+- [ ] Export vocabulary, homework, dictation, and handwriting PDFs. Inspect Chinese glyphs, A4 page bounds, pagination, student/answer-key separation, share sheet, and AirPrint output.
 - [ ] Check dashboard totals and activity against the actual test attempts; confirm empty profiles do not show fabricated progress.
 
 ## Network, permissions, and notifications

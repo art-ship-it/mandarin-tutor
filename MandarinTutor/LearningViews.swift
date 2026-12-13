@@ -892,6 +892,8 @@ private struct AIQuizHomeworkView: View {
     @State private var isAnswered = false
     @State private var correctCount = 0
     @State private var isFinished = false
+    @State private var worksheetURL: URL?
+    @State private var worksheetError: String?
     @State private var errorMessage: String?
     @State private var worksheetURL: URL?
 
@@ -1372,6 +1374,31 @@ private struct DictationHomeworkView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(isFinished ? "Done" : "Close") { dismiss() }
                 }
+                if !words.isEmpty, let worksheetURL {
+                    ToolbarItem(placement: .primaryAction) {
+                        ShareLink(item: worksheetURL) {
+                            Image(systemName: "square.and.arrow.up")
+                        }
+                        .accessibilityLabel("Share dictation worksheet")
+                    }
+                } else if !words.isEmpty {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button {
+                            createWorksheet()
+                        } label: {
+                            Image(systemName: "doc.text")
+                        }
+                        .accessibilityLabel("Create dictation worksheet")
+                    }
+                }
+            }
+            .alert("Worksheet unavailable", isPresented: Binding(
+                get: { worksheetError != nil },
+                set: { if !$0 { worksheetError = nil } }
+            )) {
+                Button("OK", role: .cancel) { worksheetError = nil }
+            } message: {
+                Text(worksheetError ?? "")
             }
             .task {
                 decodeAssignment()
@@ -1389,6 +1416,18 @@ private struct DictationHomeworkView: View {
             errorMessage = nil
         } catch {
             errorMessage = "The saved assignment could not be opened: \(error.localizedDescription)"
+        }
+    }
+
+    private func createWorksheet() {
+        do {
+            let data = try DictationWorksheetPDFRenderer.makePDF(title: assignment.title, words: words)
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("mandarin-dictation-\(UUID().uuidString).pdf")
+            try data.write(to: url, options: .atomic)
+            worksheetURL = url
+        } catch {
+            worksheetError = error.localizedDescription
         }
     }
 

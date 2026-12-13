@@ -171,6 +171,156 @@ enum HomeworkWorksheetPDFRenderer {
             throw HomeworkWorksheetError.invalidAssignment
         }
 
+        enum DictationWorksheetPDFRenderer {
+            private static let page = CGRect(x: 0, y: 0, width: 595, height: 842)
+            private static let entriesPerPage = 8
+
+            static func makePDF(title: String, words: [HomeworkVocabularyWord]) throws -> Data {
+                let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !cleanTitle.isEmpty,
+                      cleanTitle.count <= 120,
+                      !words.isEmpty,
+                      words.count <= 80,
+                      words.allSatisfy({
+                          !$0.simplified.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                              && $0.simplified.count <= 60
+                              && $0.pinyin.count <= 120
+                              && $0.meaning.count <= 240
+                              && ($0.traditional?.count ?? 0) <= 60
+                      }) else {
+                    throw DictationWorksheetError.invalidAssignment
+                }
+
+                let renderer = UIGraphicsPDFRenderer(bounds: page)
+                let pageCount = (words.count + entriesPerPage - 1) / entriesPerPage
+                return renderer.pdfData { context in
+                    for isAnswerKey in [false, true] {
+                        for pageIndex in 0..<pageCount {
+                            context.beginPage()
+                            let cg = context.cgContext
+                            cg.setFillColor(UIColor.white.cgColor)
+                            cg.fill(page)
+                            drawHeader(
+                                isAnswerKey ? "Dictation answer key" : "Mandarin dictation",
+                                title: cleanTitle,
+                                pageIndex: pageIndex + 1,
+                                pageCount: pageCount,
+                                context: cg
+                            )
+
+                            let start = pageIndex * entriesPerPage
+                            let end = min(start + entriesPerPage, words.count)
+                            for wordIndex in start..<end {
+                                draw(
+                                    words[wordIndex],
+                                    number: wordIndex + 1,
+                                    isAnswerKey: isAnswerKey,
+                                    y: 106 + CGFloat(wordIndex - start) * 82,
+                                    context: cg
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            private static func drawHeader(
+                _ heading: String,
+                title: String,
+                pageIndex: Int,
+                pageCount: Int,
+                context: CGContext
+            ) {
+                context.setFillColor(UIColor(TutorPalette.cinnabar).cgColor)
+                context.fill(CGRect(x: 38, y: 34, width: 5, height: 46))
+                draw(
+                    heading,
+                    in: CGRect(x: 52, y: 34, width: 475, height: 26),
+                    font: UIFont.systemFont(ofSize: 20, weight: .semibold),
+                    color: UIColor(TutorPalette.ink)
+                )
+                draw(
+                    title,
+                    in: CGRect(x: 52, y: 61, width: 360, height: 18),
+                    font: UIFont.systemFont(ofSize: 11, weight: .medium),
+                    color: UIColor(TutorPalette.mutedInk)
+                )
+                draw(
+                    "A4 · Page \(pageIndex) of \(pageCount)",
+                    in: CGRect(x: 415, y: 61, width: 125, height: 18),
+                    font: UIFont.systemFont(ofSize: 10),
+                    color: UIColor(TutorPalette.mutedInk)
+                )
+            }
+
+            private static func draw(
+                _ word: HomeworkVocabularyWord,
+                number: Int,
+                isAnswerKey: Bool,
+                y: CGFloat,
+                context: CGContext
+            ) {
+                context.setStrokeColor(UIColor(TutorPalette.rule).cgColor)
+                context.setLineWidth(0.7)
+                context.stroke(CGRect(x: 40, y: y, width: 515, height: 76))
+                draw(
+                    "\(number).",
+                    in: CGRect(x: 48, y: y + 8, width: 30, height: 20),
+                    font: UIFont.systemFont(ofSize: 11, weight: .semibold),
+                    color: UIColor(TutorPalette.cinnabar)
+                )
+
+                if isAnswerKey {
+                    let characters = [word.simplified, word.traditional].compactMap { $0 }.filter { !$0.isEmpty }
+                    draw(
+                        characters.joined(separator: " / "),
+                        in: CGRect(x: 82, y: y + 6, width: 450, height: 34),
+                        font: chineseFont(size: 24),
+                        color: UIColor(TutorPalette.ink)
+                    )
+                    draw(
+                        "\(word.pinyin) · \(word.meaning)",
+                        in: CGRect(x: 82, y: y + 43, width: 450, height: 22),
+                        font: UIFont.systemFont(ofSize: 11),
+                        color: UIColor(TutorPalette.mutedInk)
+                    )
+                    return
+                }
+
+                draw(
+                    "Pinyin: \(word.pinyin)",
+                    in: CGRect(x: 82, y: y + 7, width: 220, height: 20),
+                    font: UIFont.systemFont(ofSize: 11, weight: .medium),
+                    color: UIColor(TutorPalette.cinnabar)
+                )
+                draw(
+                    "Meaning: \(word.meaning)",
+                    in: CGRect(x: 302, y: y + 7, width: 240, height: 20),
+                    font: UIFont.systemFont(ofSize: 10),
+                    color: UIColor(TutorPalette.ink)
+                )
+                for cell in 0..<6 {
+                    context.stroke(CGRect(x: 82 + CGFloat(cell) * 48, y: y + 34, width: 42, height: 34))
+                }
+            }
+
+            private static func draw(_ text: String, in rect: CGRect, font: UIFont, color: UIColor) {
+                (text as NSString).draw(in: rect, withAttributes: [.font: font, .foregroundColor: color])
+            }
+
+            private static func chineseFont(size: CGFloat) -> UIFont {
+                UIFont(name: "PingFangSC-Regular", size: size) ?? UIFont.systemFont(ofSize: size)
+            }
+        }
+
+        private enum DictationWorksheetError: LocalizedError {
+            case invalidAssignment
+
+            var errorDescription: String? {
+                "This dictation assignment cannot be used to create a worksheet."
+            }
+        }
+
         let renderer = UIGraphicsPDFRenderer(bounds: page)
         return renderer.pdfData { context in
             for answerKey in [false, true] {
