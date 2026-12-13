@@ -26,11 +26,19 @@ final class AccountIsolationTests: XCTestCase {
     }
 
     func testSQLiteStorePersistsLearnerDataAfterControllerRecreation() throws {
-        let storeURL = FileManager.default.temporaryDirectory
+        let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("MandarinTutorTests-\(UUID().uuidString)", isDirectory: true)
-            .appendingPathComponent("Accounts.sqlite")
-        defer { try? FileManager.default.removeItem(at: storeURL.deletingLastPathComponent()) }
+        let storeURL = directory.appendingPathComponent("Accounts.sqlite")
+        do {
+            try verifySQLiteStoreReopens(at: storeURL)
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            throw error
+        }
+        try FileManager.default.removeItem(at: directory)
+    }
 
+    private func verifySQLiteStoreReopens(at storeURL: URL) throws {
         let accountID = try {
             let firstPersistence = try PersistenceController(storeURL: storeURL)
             let firstRepository = AccountRepository(context: firstPersistence.viewContext)
@@ -45,14 +53,8 @@ final class AccountIsolationTests: XCTestCase {
         }()
 
         let reopenedPersistence = try PersistenceController(storeURL: storeURL)
-        defer {
-            reopenedPersistence.viewContext.reset()
-            try? reopenedPersistence.viewContext.persistentStoreCoordinator?
-                .destroyPersistentStore(at: storeURL, ofType: NSSQLiteStoreType, options: nil)
-        }
         let reopenedRepository = AccountRepository(context: reopenedPersistence.viewContext)
         let reopenedLearning = LearningRepository(context: reopenedPersistence.viewContext)
-
         XCTAssertEqual(reopenedRepository.accounts.map(\.id), [accountID])
         XCTAssertTrue(try reopenedRepository.authenticate(accountID: accountID, pin: "1234"))
         XCTAssertEqual(try reopenedLearning.vocabulary(for: accountID).map(\.simplified), ["茶"])
