@@ -37,15 +37,17 @@ enum TutorServiceError: LocalizedError {
     }
 }
 
-struct OpenRouterKeyStore {
-    private let service = "art.shipit.MandarinTutor.openrouter"
+protocol OpenRouterCredentialStorage {
+    func save(_ data: Data, service: String, accountID: UUID) throws
+    func load(service: String, accountID: UUID) throws -> Data?
+    func delete(service: String, accountID: UUID) throws
+}
 
-    func save(_ apiKey: String, for accountID: UUID) throws {
-        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedKey.isEmpty else { throw TutorServiceError.missingAPIKey }
-        let query = keychainQuery(for: accountID)
+private struct KeychainCredentialStorage: OpenRouterCredentialStorage {
+    func save(_ data: Data, service: String, accountID: UUID) throws {
+        let query = keychainQuery(service: service, accountID: accountID)
         let attributes: [String: Any] = [
-            kSecValueData as String: Data(trimmedKey.utf8),
+            kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         ]
 
@@ -63,33 +65,59 @@ struct OpenRouterKeyStore {
         }
     }
 
-    func load(for accountID: UUID) throws -> String? {
-        var query = keychainQuery(for: accountID)
+    func load(service: String, accountID: UUID) throws -> Data? {
+        var query = keychainQuery(service: service, accountID: accountID)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let data = result as? Data,
-              let apiKey = String(data: data, encoding: .utf8) else {
+        guard status == errSecSuccess, let data = result as? Data else {
             throw TutorServiceError.keychainFailure(status)
         }
-        return apiKey
+        return data
     }
 
-    func delete(for accountID: UUID) throws {
-        let status = SecItemDelete(keychainQuery(for: accountID) as CFDictionary)
+    func delete(service: String, accountID: UUID) throws {
+        let status = SecItemDelete(keychainQuery(service: service, accountID: accountID) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw TutorServiceError.keychainFailure(status)
         }
     }
 
-    private func keychainQuery(for accountID: UUID) -> [String: Any] {
+    private func keychainQuery(service: String, accountID: UUID) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: accountID.uuidString
         ]
+    }
+}
+
+struct OpenRouterKeyStore {
+    private let service = "art.shipit.MandarinTutor.openrouter"
+    private let storage: any OpenRouterCredentialStorage
+
+    init(storage: any OpenRouterCredentialStorage = KeychainCredentialStorage()) {
+        self.storage = storage
+    }
+
+    func save(_ apiKey: String, for accountID: UUID) throws {
+        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedKey.isEmpty else { throw TutorServiceError.missingAPIKey }
+        try storage.save(Data(trimmedKey.utf8), service: service, accountID: accountID)
+    }
+
+    func load(for accountID: UUID) throws -> String? {
+        guard let data = try storage.load(service: service, accountID: accountID) else { return nil }
+        guard let apiKey = String(data: data, encoding: .utf8) else {
+            throw TutorServiceError.keychainFailure(errSecDecode)
+        }
+        return apiKey
+    }
+
+    func delete(for accountID: UUID) throws {
+        try storage.delete(service: service, accountID: accountID)
     }
 }
 

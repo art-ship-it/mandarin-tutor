@@ -45,6 +45,11 @@ final class AccountIsolationTests: XCTestCase {
         }()
 
         let reopenedPersistence = try PersistenceController(storeURL: storeURL)
+        defer {
+            reopenedPersistence.viewContext.reset()
+            try? reopenedPersistence.viewContext.persistentStoreCoordinator?
+                .destroyPersistentStore(at: storeURL, ofType: NSSQLiteStoreType, options: nil)
+        }
         let reopenedRepository = AccountRepository(context: reopenedPersistence.viewContext)
         let reopenedLearning = LearningRepository(context: reopenedPersistence.viewContext)
 
@@ -283,6 +288,27 @@ final class AccountIsolationTests: XCTestCase {
         XCTAssertEqual(try learning.vocabulary(for: learner.id).map(\.simplified), ["你"])
         XCTAssertThrowsError(try repository.importBackup(Data(repeating: 0, count: 50 * 1_024 * 1_024 + 1), into: learner.id)) {
             XCTAssertEqual($0 as? AccountBackupError, .tooLarge)
+        }
+    }
+
+    private final class InMemoryCredentialStorage: OpenRouterCredentialStorage {
+        private struct Key: Hashable {
+            let service: String
+            let accountID: UUID
+        }
+
+        private var values: [Key: Data] = [:]
+
+        func save(_ data: Data, service: String, accountID: UUID) {
+            values[Key(service: service, accountID: accountID)] = data
+        }
+
+        func load(service: String, accountID: UUID) -> Data? {
+            values[Key(service: service, accountID: accountID)]
+        }
+
+        func delete(service: String, accountID: UUID) {
+            values.removeValue(forKey: Key(service: service, accountID: accountID))
         }
     }
 
@@ -631,8 +657,8 @@ final class AccountIsolationTests: XCTestCase {
         XCTAssertEqual(reply, "你好！")
     }
 
-    func testOpenRouterKeysAreIsolatedByLearnerAndCanBeDeleted() throws {
-        let store = OpenRouterKeyStore()
+    func testOpenRouterKeyStoreScopesCredentialsPerLearner() throws {
+        let store = OpenRouterKeyStore(storage: InMemoryCredentialStorage())
         let firstLearner = UUID()
         let secondLearner = UUID()
         defer {
