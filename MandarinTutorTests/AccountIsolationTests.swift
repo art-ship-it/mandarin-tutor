@@ -25,6 +25,34 @@ final class AccountIsolationTests: XCTestCase {
         XCTAssertTrue(secondModel === firstModel)
     }
 
+    func testSQLiteStorePersistsLearnerDataAfterControllerRecreation() throws {
+        let storeURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MandarinTutorTests-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("Accounts.sqlite")
+        defer { try? FileManager.default.removeItem(at: storeURL.deletingLastPathComponent()) }
+
+        let accountID = try {
+            let firstPersistence = try PersistenceController(storeURL: storeURL)
+            let firstRepository = AccountRepository(context: firstPersistence.viewContext)
+            let account = try firstRepository.createAccount(name: "Mina", pin: "1234")
+            _ = try LearningRepository(context: firstPersistence.viewContext).addVocabulary(
+                for: account.id,
+                simplified: "茶",
+                pinyin: "chá",
+                meaning: "tea"
+            )
+            return account.id
+        }()
+
+        let reopenedPersistence = try PersistenceController(storeURL: storeURL)
+        let reopenedRepository = AccountRepository(context: reopenedPersistence.viewContext)
+        let reopenedLearning = LearningRepository(context: reopenedPersistence.viewContext)
+
+        XCTAssertEqual(reopenedRepository.accounts.map(\.id), [accountID])
+        XCTAssertTrue(try reopenedRepository.authenticate(accountID: accountID, pin: "1234"))
+        XCTAssertEqual(try reopenedLearning.vocabulary(for: accountID).map(\.simplified), ["茶"])
+    }
+
     override func tearDownWithError() throws {
         repository = nil
         learning = nil

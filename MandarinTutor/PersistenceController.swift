@@ -4,7 +4,7 @@ import Foundation
 final class PersistenceController {
     let viewContext: NSManagedObjectContext
 
-    init(inMemory: Bool = false) throws {
+    init(inMemory: Bool = false, storeURL: URL? = nil) throws {
         let coordinator = NSPersistentStoreCoordinator(managedObjectModel: AccountModel.shared)
         if inMemory {
             try coordinator.addPersistentStore(
@@ -14,19 +14,28 @@ final class PersistenceController {
                 options: nil
             )
         } else {
-            let supportDirectory = try FileManager.default.url(
-                for: .applicationSupportDirectory,
-                in: .userDomainMask,
-                appropriateFor: nil,
-                create: true
-            )
-            let storeDirectory = supportDirectory.appendingPathComponent("MandarinTutor", isDirectory: true)
-            try FileManager.default.createDirectory(at: storeDirectory, withIntermediateDirectories: true)
-            let storeURL = storeDirectory.appendingPathComponent("Accounts.sqlite")
+            let persistentStoreURL: URL
+            if let storeURL {
+                persistentStoreURL = storeURL
+                try FileManager.default.createDirectory(
+                    at: storeURL.deletingLastPathComponent(),
+                    withIntermediateDirectories: true
+                )
+            } else {
+                let supportDirectory = try FileManager.default.url(
+                    for: .applicationSupportDirectory,
+                    in: .userDomainMask,
+                    appropriateFor: nil,
+                    create: true
+                )
+                let storeDirectory = supportDirectory.appendingPathComponent("MandarinTutor", isDirectory: true)
+                try FileManager.default.createDirectory(at: storeDirectory, withIntermediateDirectories: true)
+                persistentStoreURL = storeDirectory.appendingPathComponent("Accounts.sqlite")
+            }
             try coordinator.addPersistentStore(
                 ofType: NSSQLiteStoreType,
                 configurationName: nil,
-                at: storeURL,
+                at: persistentStoreURL,
                 options: [NSMigratePersistentStoresAutomaticallyOption: true, NSInferMappingModelAutomaticallyOption: true]
             )
         }
