@@ -63,6 +63,7 @@ struct TutorStudyDashboard: View {
             .paperCard()
 
             HStack(spacing: 10) {
+                dashboardButton("Dictionary", symbol: "character.magnify") { sheet = .dictionary }
                 dashboardButton("Voice", symbol: "waveform") { sheet = .voice(nil) }
                 dashboardButton("Vocabulary", symbol: "character.book.closed") { sheet = .vocabulary }
                 dashboardButton("Homework", symbol: "checklist") { sheet = .homework }
@@ -256,6 +257,10 @@ struct TutorStudyDashboard: View {
         }
         .sheet(item: $sheet) { destination in
             switch destination {
+            case .dictionary:
+                DictionaryBrowserView(learner: learnerContext)
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
             case .settings:
                 AISettingsView(accounts: accounts, learning: learning, accountID: account.id)
                     .presentationDetents([.medium, .large])
@@ -340,6 +345,16 @@ struct TutorStudyDashboard: View {
         }
     }
 
+    private var learnerContext: DictionaryLearnerContext {
+        DictionaryLearnerContext(
+            learning: learning,
+            sessions: sessions,
+            accountID: account.id,
+            speechRate: account.speechRate,
+            voiceIdentifier: account.mandarinVoiceIdentifier
+        )
+    }
+
     private func dashboardButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 8) {
@@ -367,6 +382,7 @@ struct TutorStudyDashboard: View {
 }
 
 private enum DashboardSheet: Identifiable {
+    case dictionary
     case settings
     case vocabulary
     case homework
@@ -380,6 +396,8 @@ private enum DashboardSheet: Identifiable {
 
     var id: String {
         switch self {
+        case .dictionary:
+            return "dictionary"
         case .settings:
             return "settings"
         case .vocabulary:
@@ -830,7 +848,28 @@ private struct ReadingPracticeLibraryView: View {
                         .foregroundStyle(TutorPalette.mutedInk)
                         .listRowBackground(Color.clear)
                 }
-                Section("Offline reading") {
+                Section("Endless practice") {
+                    if let account = accounts.accounts.first(where: { $0.id == accountID }) {
+                        NavigationLink {
+                            DictionaryDrillView(
+                                learner: DictionaryLearnerContext(
+                                    learning: learning,
+                                    sessions: sessions,
+                                    accountID: accountID,
+                                    speechRate: account.speechRate,
+                                    voiceIdentifier: account.mandarinVoiceIdentifier
+                                ),
+                                style: .meaning,
+                                band: PracticeBand.matching(learningLevel: account.learningLevel)
+                            )
+                        } label: {
+                            Label("Read words and characters from the whole dictionary", systemImage: "shuffle")
+                                .foregroundStyle(TutorPalette.cinnabar)
+                        }
+                        .listRowBackground(TutorPalette.card)
+                    }
+                }
+                Section("Short passages") {
                     ForEach(ReadingPracticeCatalog.passages) { passage in
                         Button {
                             selectedPassage = passage
@@ -917,7 +956,28 @@ private struct ListeningPracticeLibraryView: View {
                         .foregroundStyle(TutorPalette.mutedInk)
                         .listRowBackground(Color.clear)
                 }
-                Section("Offline listening") {
+                Section("Endless practice") {
+                    if let account = accounts.accounts.first(where: { $0.id == accountID }) {
+                        NavigationLink {
+                            DictionaryDrillView(
+                                learner: DictionaryLearnerContext(
+                                    learning: learning,
+                                    sessions: sessions,
+                                    accountID: accountID,
+                                    speechRate: speechRate,
+                                    voiceIdentifier: voiceIdentifier
+                                ),
+                                style: .listening,
+                                band: PracticeBand.matching(learningLevel: account.learningLevel)
+                            )
+                        } label: {
+                            Label("Listen to words from the whole dictionary", systemImage: "shuffle")
+                                .foregroundStyle(TutorPalette.cinnabar)
+                        }
+                        .listRowBackground(TutorPalette.card)
+                    }
+                }
+                Section("Short dialogues") {
                     ForEach(ListeningPracticeCatalog.dialogues) { dialogue in
                         Button {
                             selectedPassage = dialogue

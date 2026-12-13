@@ -19,6 +19,7 @@ struct VocabularyLibraryView: View {
     @State private var search = ""
     @State private var isAddingWord = false
     @State private var isReviewing = false
+    @State private var isBrowsingDictionary = false
     @State private var errorMessage: String?
 
     var body: some View {
@@ -67,6 +68,11 @@ struct VocabularyLibraryView: View {
                     } else {
                         ForEach(vocabulary, id: \.id) { item in
                             vocabularyRow(item)
+                                .swipeActions {
+                                    Button("Delete", role: .destructive) {
+                                        delete(item)
+                                    }
+                                }
                         }
                     }
                 } header: {
@@ -83,6 +89,12 @@ struct VocabularyLibraryView: View {
                     Button("Done") { dismiss() }
                 }
                 ToolbarItemGroup(placement: .primaryAction) {
+                    Button {
+                        isBrowsingDictionary = true
+                    } label: {
+                        Image(systemName: "character.magnify")
+                    }
+                    .accessibilityLabel("Browse the dictionary")
                     Button {
                         isAddingWord = true
                     } label: {
@@ -108,6 +120,17 @@ struct VocabularyLibraryView: View {
                     refresh()
                 }
                 .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+            }
+            .sheet(isPresented: $isBrowsingDictionary, onDismiss: refresh) {
+                DictionaryBrowserView(learner: DictionaryLearnerContext(
+                    learning: learning,
+                    sessions: sessions,
+                    accountID: accountID,
+                    speechRate: speechRate,
+                    voiceIdentifier: voiceIdentifier
+                ))
+                .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
             }
             .sheet(isPresented: $isReviewing) {
@@ -244,6 +267,16 @@ struct VocabularyLibraryView: View {
         }
     }
 
+    private func delete(_ item: VocabularyItem) {
+        do {
+            try learning.deleteVocabulary(itemID: item.id, accountID: accountID)
+            worksheetURL = nil
+            refresh()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     private func setStatus(for item: VocabularyItem, to status: VocabularyStatus) {
         do {
             try learning.setVocabularyStatus(itemID: item.id, accountID: accountID, status: status)
@@ -303,6 +336,8 @@ private struct AddVocabularySheet: View {
     @State private var translation = ""
     @State private var notes = ""
     @State private var errorMessage: String?
+    @State private var lookup = ""
+    @State private var matches: [DictionaryEntry] = []
 
     init(
         learning: LearningRepository,
@@ -330,6 +365,25 @@ private struct AddVocabularySheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                if item == nil {
+                    Section {
+                        TextField("Search Chinese, pinyin or English", text: $lookup)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        ForEach(matches) { entry in
+                            Button {
+                                fill(from: entry)
+                            } label: {
+                                DictionaryEntryRow(entry: entry)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    } header: {
+                        Text("Find in dictionary")
+                    } footer: {
+                        Text("Choosing a result fills in the fields below. You can change them before saving.")
+                    }
+                }
                 Section("Word") {
                     TextField("Chinese characters", text: $simplified)
                     TextField("Traditional characters (optional)", text: $traditional)
@@ -353,6 +407,7 @@ private struct AddVocabularySheet: View {
             }
             .scrollContentBackground(.hidden)
             .background(TutorPalette.paper)
+            .task(id: lookup) { await search() }
             .navigationTitle(item == nil ? "Add vocabulary" : "Edit vocabulary")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -364,6 +419,34 @@ private struct AddVocabularySheet: View {
                         .disabled(simplified.isEmpty || pinyin.isEmpty || meaning.isEmpty)
                 }
             }
+        }
+    }
+
+    private func fill(from entry: DictionaryEntry) {
+        simplified = entry.simplified
+        traditional = entry.traditionalIfDifferent ?? ""
+        pinyin = entry.pinyin
+        meaning = entry.shortMeaning
+        lookup = ""
+        matches = []
+        errorMessage = nil
+    }
+
+    private func search() async {
+        let query = lookup.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else {
+            matches = []
+            return
+        }
+        do {
+            try await Task.sleep(for: .milliseconds(250))
+            let found = try await DictionaryStore.shared.search(query, limit: 6)
+            guard !Task.isCancelled else { return }
+            matches = found
+        } catch is CancellationError {
+            return
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 
@@ -602,12 +685,21 @@ struct HomeworkListView: View {
                     }
                 }
 
+                DictionaryHomeworkSection(
+                    learning: learning,
+                    accountID: accountID,
+                    learningLevel: accounts.accounts.first(where: { $0.id == accountID })?.learningLevel ?? "Beginner",
+                    dueAt: hasHomeworkDeadline ? homeworkDeadline : nil
+                ) {
+                    refresh()
+                }
+
                 Section("Assignments") {
                     if assignments.isEmpty {
                         ContentUnavailableView(
                             "No homework yet",
                             systemImage: "checklist",
-                            description: Text("Add vocabulary to build a review assignment.")
+                            description: Text("Create one from the dictionary above, or from words due for review.")
                         )
                         .listRowBackground(Color.clear)
                     }
@@ -622,7 +714,7 @@ struct HomeworkListView: View {
                                         .foregroundStyle(TutorPalette.ink)
                                     Text(assignment.status == "completed"
                                          ? "Completed · \(Int(assignment.score * 100))%"
-                                         : "\(assignment.category.capitalized) · \(assignment.instructions)")
+                                         : assignment.instructions)
                                         .font(TutorType.caption)
                                         .foregroundStyle(TutorPalette.mutedInk)
                                         .lineLimit(2)
@@ -637,7 +729,11 @@ struct HomeworkListView: View {
                                     .foregroundStyle(TutorPalette.cinnabar)
                             }
                         }
-                        .disabled(assignment.status == "completed")
+                        .swipeActions {
+                            Button("Delete", role: .destructive) {
+                                delete(assignment)
+                            }
+                        }
                     }
                 }
             }
@@ -651,7 +747,13 @@ struct HomeworkListView: View {
                 }
             }
             .sheet(item: $activeAssignment) { assignment in
-                if assignment.category == "dictation" {
+                if assignment.status == "completed" {
+                    HomeworkResultView(assignment: assignment, learning: learning, accountID: accountID) {
+                        refresh()
+                    }
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
+                } else if assignment.category == "dictation" {
                     if let account = accounts.accounts.first(where: { $0.id == accountID }) {
                         DictationHomeworkView(
                             assignment: assignment,
@@ -671,7 +773,7 @@ struct HomeworkListView: View {
                             description: Text("This assignment cannot be opened without its profile.")
                         )
                     }
-                } else if assignment.category == "ai-quiz" {
+                } else if assignment.category == "ai-quiz" || assignment.category == "quiz" {
                     AIQuizHomeworkView(assignment: assignment, learning: learning, sessions: sessions, accountID: accountID) {
                         refresh()
                     }
@@ -805,6 +907,15 @@ struct HomeworkListView: View {
         }
     }
 
+    private func delete(_ assignment: HomeworkAssignment) {
+        do {
+            try learning.deleteHomework(assignmentID: assignment.id, accountID: accountID)
+            refresh()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     private func createReviewAssignment(asDictation: Bool = false) {
         do {
             let selectedItems = Array(dueItems.prefix(10))
@@ -894,6 +1005,7 @@ private struct AIQuizHomeworkView: View {
     @State private var isFinished = false
     @State private var errorMessage: String?
     @State private var worksheetURL: URL?
+    @State private var resultLines: [HomeworkResultLine] = []
 
     private var question: AIHomeworkQuestion? {
         questions.indices.contains(questionIndex) ? questions[questionIndex] : nil
@@ -1015,7 +1127,7 @@ private struct AIQuizHomeworkView: View {
     private func decodeAssignment() {
         do {
             let decoded = try JSONDecoder().decode([AIHomeworkQuestion].self, from: assignment.payloadJSON)
-            guard (3...8).contains(decoded.count),
+            guard (3...30).contains(decoded.count),
                   decoded.allSatisfy({ question in
                       question.choices.contains(question.correctAnswer)
                           && !question.prompt.isEmpty
@@ -1054,14 +1166,15 @@ private struct AIQuizHomeworkView: View {
             guard let selectedChoice else { return }
             do {
                 let wasCorrect = selectedChoice == question.correctAnswer
-                try learning.recordLessonAttempt(
-                    for: accountID,
-                    answer: selectedChoice,
-                    expectedAnswer: question.correctAnswer,
-                    wasCorrect: wasCorrect,
-                    category: "homework"
-                )
+                try record(selectedChoice, for: question, wasCorrect: wasCorrect)
                 if wasCorrect { correctCount += 1 }
+                resultLines.append(HomeworkResultLine(
+                    prompt: question.prompt,
+                    yourAnswer: selectedChoice,
+                    correctAnswer: question.correctAnswer,
+                    explanation: question.explanation,
+                    isCorrect: wasCorrect
+                ))
                 isAnswered = true
                 errorMessage = nil
             } catch {
@@ -1085,12 +1198,39 @@ private struct AIQuizHomeworkView: View {
                 score: Double(correctCount) / Double(questions.count),
                 answerSummary: "\(correctCount)/\(questions.count) questions correct"
             )
+            try learning.saveHomeworkResult(resultLines, assignmentID: assignment.id, accountID: accountID)
             isFinished = true
             errorMessage = nil
             onComplete()
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+}
+
+private extension AIQuizHomeworkView {
+    /// Answers about a saved word also move along its review schedule.
+    func record(_ answer: String, for question: AIHomeworkQuestion, wasCorrect: Bool) throws {
+        if let itemID = question.vocabularyItemID {
+            do {
+                try learning.reviewVocabulary(
+                    itemID: itemID,
+                    accountID: accountID,
+                    answer: answer,
+                    wasCorrect: wasCorrect
+                )
+                return
+            } catch LearningError.vocabularyNotFound {
+                // The word was deleted; still record the homework answer.
+            }
+        }
+        try learning.recordLessonAttempt(
+            for: accountID,
+            answer: answer,
+            expectedAnswer: question.correctAnswer,
+            wasCorrect: wasCorrect,
+            category: "homework"
+        )
     }
 }
 
@@ -1108,6 +1248,7 @@ private struct VocabularyHomeworkView: View {
     @State private var correctCount = 0
     @State private var errorMessage: String?
     @State private var isFinished = false
+    @State private var checkedCorrect: Bool?
 
     var body: some View {
         NavigationStack {
@@ -1148,12 +1289,37 @@ private struct VocabularyHomeworkView: View {
                         .font(TutorType.body)
                         .padding(14)
                         .background(TutorPalette.card, in: RoundedRectangle(cornerRadius: 12))
+                        .disabled(checkedCorrect != nil)
+                        .onSubmit {
+                            if checkedCorrect == nil { submitAnswer() }
+                        }
+                    if let checkedCorrect {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label(
+                                checkedCorrect ? "Correct" : "Not quite",
+                                systemImage: checkedCorrect ? "checkmark.circle.fill" : "xmark.circle.fill"
+                            )
+                            .font(TutorType.body.weight(.semibold))
+                            .foregroundStyle(checkedCorrect ? TutorPalette.success : TutorPalette.cinnabar)
+                            Text(words[index].meaning)
+                                .font(TutorType.body)
+                                .foregroundStyle(TutorPalette.ink)
+                            if !checkedCorrect {
+                                Button("My answer means the same, count it") {
+                                    self.checkedCorrect = true
+                                }
+                                .font(TutorType.caption)
+                                .foregroundStyle(TutorPalette.cinnabar)
+                            }
+                        }
+                        .accessibilityElement(children: .contain)
+                    }
                     if let errorMessage {
                         Text(errorMessage)
                             .font(TutorType.caption)
                             .foregroundStyle(TutorPalette.cinnabar)
                     }
-                    Button(index == words.count - 1 ? "Finish assignment" : "Check and continue") {
+                    Button(checkedCorrect == nil ? "Check answer" : index == words.count - 1 ? "Finish assignment" : "Next word") {
                         submitAnswer()
                     }
                     .disabled(answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -1193,11 +1359,11 @@ private struct VocabularyHomeworkView: View {
     private func submitAnswer() {
         guard words.indices.contains(index) else { return }
         let word = words[index]
-        let normalizedAnswer = normalize(answer)
-        let acceptedMeanings = word.meaning
-            .components(separatedBy: CharacterSet(charactersIn: ";,"))
-            .map(normalize)
-        let isCorrect = acceptedMeanings.contains(normalizedAnswer)
+        guard let isCorrect = checkedCorrect else {
+            guard !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            checkedCorrect = AnswerMatcher.matchesMeaning(answer, word.meaning)
+            return
+        }
 
         let updatedAnswers = answers + [
             HomeworkVocabularyAnswer(itemID: word.id, answer: answer, isCorrect: isCorrect)
@@ -1209,12 +1375,24 @@ private struct VocabularyHomeworkView: View {
                     accountID: accountID,
                     answers: updatedAnswers
                 )
+                try learning.saveHomeworkResult(
+                    zip(words, updatedAnswers).map { word, given in
+                        HomeworkResultLine(
+                            prompt: "\(word.simplified) (\(word.pinyin))",
+                            yourAnswer: given.answer,
+                            correctAnswer: word.meaning,
+                            explanation: "",
+                            isCorrect: given.isCorrect
+                        )
+                    },
+                    assignmentID: assignment.id,
+                    accountID: accountID
+                )
                 answers = updatedAnswers
                 correctCount = updatedAnswers.filter(\.isCorrect).count
                 isFinished = true
                 answer = ""
                 onComplete()
-                return
             } catch {
                 errorMessage = error.localizedDescription
             }
@@ -1222,18 +1400,10 @@ private struct VocabularyHomeworkView: View {
         }
 
         answers = updatedAnswers
-        if isCorrect { correctCount += 1 }
         answer = ""
+        checkedCorrect = nil
         index += 1
         errorMessage = nil
-    }
-
-    private func normalize(_ value: String) -> String {
-        value
-            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US"))
-            .components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
     }
 }
 
@@ -1436,6 +1606,7 @@ private struct DictationHomeworkView: View {
         if checkedCorrect == nil {
             let normalizedAnswer = answer.filter { !$0.isWhitespace }
             checkedCorrect = normalizedAnswer == words[index].simplified
+                || normalizedAnswer == words[index].traditional
             speech.stopSpeaking()
             return
         }
@@ -1448,6 +1619,20 @@ private struct DictationHomeworkView: View {
                     assignmentID: assignment.id,
                     accountID: accountID,
                     answers: updatedAnswers
+                )
+                try learning.saveHomeworkResult(
+                    zip(words, updatedAnswers).map { word, given in
+                        let written = given.answer.filter { !$0.isWhitespace }
+                        return HomeworkResultLine(
+                            prompt: "\(word.pinyin) · \(word.meaning)",
+                            yourAnswer: given.answer,
+                            correctAnswer: word.simplified,
+                            explanation: "",
+                            isCorrect: written == word.simplified || written == word.traditional
+                        )
+                    },
+                    assignmentID: assignment.id,
+                    accountID: accountID
                 )
                 answers = updatedAnswers
                 isFinished = true

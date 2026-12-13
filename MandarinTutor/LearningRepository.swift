@@ -592,7 +592,7 @@ final class LearningRepository: ObservableObject {
             "Learner level: \(account.learningLevel).",
             "Preferred explanation language: \(account.preferredLanguage).",
             "Teaching approach: \(account.teachingMode).",
-            "Structured progress: \(masteredCount) vocabulary \(vocabularyCountLabel) currently marked known; \(difficultCount) marked difficult; \(dueCount) reviews currently due; \(writingPracticeCount) character writing practices saved without automated scoring."
+            "Structured progress: \(masteredCount) vocabulary \(vocabularyCountLabel) currently marked known; \(difficultCount) marked difficult; \(dueCount) reviews currently due; \(writingPracticeCount) character writing practices saved."
         ]
         // Memories come early so the length limit never cuts them off.
         let remembered = try memories(for: accountID).prefix(10)

@@ -6,6 +6,8 @@ import WebKit
 struct StrokeOrderCharacter: Decodable, Equatable, Sendable {
     let character: String
     let strokes: [String]
+    /// Centre line of each stroke, used to check handwriting.
+    var medians: [[[Double]]]? = nil
 }
 
 private struct StrokeOrderIndex: Decodable {
@@ -124,7 +126,7 @@ struct StrokeOrderGuideView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .accessibilityLabel("Animated stroke-order reference for \(entry.character)")
 
-            Text("Use this as a visual guide. The app does not score handwriting accuracy, and regional stroke-order variants may differ.")
+            Text("Stroke order follows mainland China practice. Regional variants may differ.")
                 .font(TutorType.caption)
                 .foregroundStyle(TutorPalette.mutedInk)
                 .fixedSize(horizontal: false, vertical: true)

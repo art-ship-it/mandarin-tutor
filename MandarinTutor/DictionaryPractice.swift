@@ -73,6 +73,36 @@ enum DictionaryPractice {
     }
 }
 
+/// Marks a typed English meaning.
+enum AnswerMatcher {
+    /// Accepts any one of the listed meanings, with or without "to", "a" or
+    /// "the" and without bracketed notes.
+    static func matchesMeaning(_ answer: String, _ meaning: String) -> Bool {
+        let given = normalised(answer)
+        guard !given.isEmpty else { return false }
+        let withoutNotes = meaning.replacingOccurrences(
+            of: "\\([^)]*\\)",
+            with: " ",
+            options: .regularExpression
+        )
+        let glosses = [meaning, withoutNotes].flatMap {
+            $0.components(separatedBy: CharacterSet(charactersIn: ";,/"))
+        }
+        return glosses.contains { normalised($0) == given }
+    }
+
+    private static func normalised(_ value: String) -> String {
+        var words = value
+            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US"))
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+        if words.count > 1, ["to", "a", "an", "the"].contains(words[0]) {
+            words.removeFirst()
+        }
+        return words.joined(separator: " ")
+    }
+}
+
 /// The kinds of homework that can be built from any part of the dictionary.
 enum DictionaryHomeworkKind: String, CaseIterable, Identifiable, Sendable {
     case meaningQuiz

@@ -9,7 +9,10 @@ struct CharacterWritingLabView: View {
     @ObservedObject var sessions: AccountSessionCoordinator
     let accountID: UUID
 
-    @State private var character = ""
+    @State private var character: String
+    @State private var strokeCheck: StrokeComparison.Result?
+    @State private var showsGuide = true
+    @State private var autofilled: (pinyin: String, meaning: String) = ("", "")
     @State private var pinyin = ""
     @State private var meaning = ""
     @State private var drawing = PKDrawing()
@@ -20,6 +23,26 @@ struct CharacterWritingLabView: View {
     @State private var strokeGuide: StrokeOrderCharacter?
     @State private var strokeGuideLoading = false
     @State private var strokeGuideError: String?
+
+    init(
+        learning: LearningRepository,
+        sessions: AccountSessionCoordinator,
+        accountID: UUID,
+        initialCharacters: String = ""
+    ) {
+        self.learning = learning
+        self.sessions = sessions
+        self.accountID = accountID
+        _character = State(initialValue: initialCharacters)
+    }
+
+    /// Stroke checking works on one character at a time.
+    private var checkableGuide: StrokeOrderCharacter? {
+        guard guideCharacters.count == 1, let strokeGuide,
+              strokeGuide.character == guideCharacters.first,
+              strokeGuide.medians != nil else { return nil }
+        return strokeGuide
+    }
 
     private var guideCharacters: [String] {
         character.filter { !$0.isWhitespace }.map { String($0) }
@@ -120,9 +143,19 @@ struct CharacterWritingLabView: View {
                                 .foregroundStyle(TutorPalette.cinnabar)
                         }
 
-                        CharacterWritingGrid(character: character, drawing: $drawing)
-                            .frame(maxWidth: 520)
-                            .frame(maxWidth: .infinity)
+                        Toggle("Show tracing guide", isOn: $showsGuide)
+                            .font(TutorType.body)
+                            .tint(TutorPalette.cinnabar)
+
+                        CharacterWritingGrid(
+                            character: showsGuide ? character : "",
+                            outline: showsGuide ? checkableGuide?.strokes : nil,
+                            drawing: $drawing
+                        )
+                        .frame(maxWidth: 520)
+                        .frame(maxWidth: .infinity)
+
+                        strokeCheckPanel
 
                         HStack(spacing: 12) {
                             Button(action: savePractice) {
@@ -165,7 +198,7 @@ struct CharacterWritingLabView: View {
                     }
                     .paperCard()
 
-                    Text("Saved drawings stay private to this learner profile. Stroke guides are visual references only; this lab does not score handwriting accuracy.")
+                    Text("Saved drawings stay private to this learner profile. Stroke checking compares the number, order, direction and rough placement of your strokes with reference data. It does not judge calligraphy.")
                         .font(TutorType.caption)
                         .foregroundStyle(TutorPalette.mutedInk)
                         .fixedSize(horizontal: false, vertical: true)
@@ -192,9 +225,14 @@ struct CharacterWritingLabView: View {
                                             Text("\(practice.pinyin) · \(practice.meaning)")
                                                 .font(TutorType.body)
                                                 .foregroundStyle(TutorPalette.ink)
-                                            Text(practice.createdAt, style: .date)
-                                                .font(TutorType.caption)
-                                                .foregroundStyle(TutorPalette.mutedInk)
+                                            HStack(spacing: 8) {
+                                                Text(practice.createdAt, style: .date)
+                                                if practice.score >= 0 {
+                                                    Text("\(Int((practice.score * 100).rounded()))% stroke match")
+                                                }
+                                            }
+                                            .font(TutorType.caption)
+                                            .foregroundStyle(TutorPalette.mutedInk)
                                         }
                                         Spacer()
                                         Image(systemName: "arrow.uturn.backward")
@@ -228,12 +266,19 @@ struct CharacterWritingLabView: View {
             .task(id: selectedGuideCharacter) {
                 await loadStrokeGuide()
             }
+            .task(id: character) {
+                await fillFromDictionary()
+            }
+            .onChange(of: drawing) { _, _ in strokeCheck = nil }
+            // Downward strokes must not drag the sheet closed.
+            .interactiveDismissDisabled()
             .onChange(of: learning.changeID) { _, _ in refreshHistory() }
             .onChange(of: sessions.activeAccountID) { _, activeID in
                 if activeID != accountID { dismiss() }
             }
             .onChange(of: character) { _, _ in
                 worksheetURL = nil
+                strokeCheck = nil
                 selectedGuideIndex = 0
             }
             .onChange(of: pinyin) { _, _ in worksheetURL = nil }
@@ -241,16 +286,91 @@ struct CharacterWritingLabView: View {
         }
     }
 
+    @ViewBuilder
+    private var strokeCheckPanel: some View {
+        if checkableGuide != nil {
+            Button {
+                strokeCheck = checkStrokes()
+            } label: {
+                Label("Check my strokes", systemImage: "checkmark.circle")
+                    .font(TutorType.caption.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(6)
+            }
+            .buttonStyle(.bordered)
+            .tint(TutorPalette.cinnabar)
+            .disabled(drawing.strokes.isEmpty)
+        } else if guideCharacters.count > 1 {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("To have your strokes checked, practise one character at a time.")
+                    .font(TutorType.caption)
+                    .foregroundStyle(TutorPalette.mutedInk)
+                HStack {
+                    ForEach(Array(guideCharacters.enumerated()), id: \.offset) { _, single in
+                        Button("Practise \(single)") {
+                            drawing = PKDrawing()
+                            character = single
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(TutorPalette.cinnabar)
+                    }
+                }
+            }
+        }
+        if let strokeCheck {
+            VStack(alignment: .leading, spacing: 6) {
+                Label(
+                    strokeCheck.summary,
+                    systemImage: strokeCheck.score >= 0.999 ? "checkmark.seal.fill" : "exclamationmark.circle"
+                )
+                .font(TutorType.body.weight(.semibold))
+                .foregroundStyle(strokeCheck.score >= 0.999 ? TutorPalette.success : TutorPalette.ink)
+                ForEach(Array(strokeCheck.advice.prefix(6).enumerated()), id: \.offset) { _, line in
+                    Text(line)
+                        .font(TutorType.caption)
+                        .foregroundStyle(TutorPalette.mutedInk)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private func checkStrokes() -> StrokeComparison.Result? {
+        guard let medians = checkableGuide?.medians, !drawing.strokes.isEmpty else { return nil }
+        let drawn = drawing.strokes.map { stroke in
+            stroke.path.interpolatedPoints(by: .distance(4)).map {
+                $0.location.applying(stroke.transform)
+            }
+        }
+        return StrokeComparison.compare(drawn: drawn, medians: medians)
+    }
+
+    /// Fills pinyin and meaning, without overwriting anything the learner typed.
+    private func fillFromDictionary() async {
+        let word = character.trimmingCharacters(in: .whitespacesAndNewlines)
+        let entry = try? await DictionaryStore.shared.primaryEntry(for: word)
+        guard !Task.isCancelled,
+              word == character.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+        let next = (pinyin: entry?.pinyin ?? "", meaning: entry?.shortMeaning ?? "")
+        if pinyin.isEmpty || pinyin == autofilled.pinyin { pinyin = next.pinyin }
+        if meaning.isEmpty || meaning == autofilled.meaning { meaning = next.meaning }
+        autofilled = next
+    }
+
     private func savePractice() {
         do {
+            let score = checkStrokes()?.score ?? -1
             _ = try learning.saveWritingPractice(
                 for: accountID,
                 character: character,
                 pinyin: pinyin,
                 meaning: meaning,
-                drawingData: drawing.dataRepresentation()
+                drawingData: drawing.dataRepresentation(),
+                score: score
             )
             drawing = PKDrawing()
+            refreshHistory()
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
@@ -312,8 +432,37 @@ struct CharacterWritingLabView: View {
     }
 }
 
+private struct StrokeOutline: Shape {
+    let strokes: [String]
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let side = min(rect.width, rect.height) * 0.9
+        let origin = CGPoint(x: rect.midX - side / 2, y: rect.midY - side / 2)
+        func place(_ point: CGPoint) -> CGPoint {
+            CGPoint(x: origin.x + point.x * side, y: origin.y + point.y * side)
+        }
+        for command in strokes.flatMap(StrokePathCommand.parse) {
+            switch command {
+            case .move(let end):
+                path.move(to: place(end))
+            case .line(let end):
+                path.addLine(to: place(end))
+            case .quad(let control, let end):
+                path.addQuadCurve(to: place(end), control: place(control))
+            case .curve(let first, let second, let end):
+                path.addCurve(to: place(end), control1: place(first), control2: place(second))
+            case .close:
+                path.closeSubpath()
+            }
+        }
+        return path
+    }
+}
+
 private struct CharacterWritingGrid: View {
     let character: String
+    let outline: [String]?
     @Binding var drawing: PKDrawing
 
     var body: some View {
@@ -334,7 +483,11 @@ private struct CharacterWritingGrid: View {
                 }
                 .stroke(TutorPalette.rule, style: StrokeStyle(lineWidth: 1, dash: [5, 5]))
 
-                if !character.isEmpty {
+                if let outline {
+                    StrokeOutline(strokes: outline)
+                        .fill(TutorPalette.mutedInk.opacity(0.13))
+                        .allowsHitTesting(false)
+                } else if !character.isEmpty {
                     Text(character)
                         .font(.system(size: min(geometry.size.width, geometry.size.height) * 0.43, design: .serif))
                         .foregroundStyle(TutorPalette.mutedInk.opacity(0.13))
