@@ -892,8 +892,6 @@ private struct AIQuizHomeworkView: View {
     @State private var isAnswered = false
     @State private var correctCount = 0
     @State private var isFinished = false
-    @State private var worksheetURL: URL?
-    @State private var worksheetError: String?
     @State private var errorMessage: String?
     @State private var worksheetURL: URL?
 
@@ -1258,6 +1256,8 @@ private struct DictationHomeworkView: View {
     @State private var errorMessage: String?
     @State private var correctCount = 0
     @State private var isFinished = false
+    @State private var worksheetURL: URL?
+    @State private var worksheetError: String?
 
     var body: some View {
         NavigationStack {
