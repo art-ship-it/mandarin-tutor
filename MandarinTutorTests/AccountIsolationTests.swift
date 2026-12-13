@@ -1,4 +1,5 @@
 import CoreData
+import Foundation
 import PDFKit
 import XCTest
 @testable import MandarinTutor
@@ -246,6 +247,55 @@ final class AccountIsolationTests: XCTestCase {
         XCTAssertThrowsError(try repository.importBackup(Data(repeating: 0, count: 50 * 1_024 * 1_024 + 1), into: learner.id)) {
             XCTAssertEqual($0 as? AccountBackupError, .tooLarge)
         }
+    }
+
+    private final class StubbedURLProtocol: URLProtocol {
+        private static let lock = NSLock()
+        private static var responseStatusCode = 200
+        private static var responseData = Data()
+
+        static func configure(statusCode: Int, data: Data) {
+            lock.lock()
+            defer { lock.unlock() }
+            responseStatusCode = statusCode
+            responseData = data
+        }
+
+        private static var configuredResponse: (Int, Data) {
+            lock.lock()
+            defer { lock.unlock() }
+            return (responseStatusCode, responseData)
+        }
+
+        override class func canInit(with request: URLRequest) -> Bool {
+            request.url?.host == "openrouter.ai"
+        }
+
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest {
+            request
+        }
+
+        override func startLoading() {
+            guard let url = request.url else {
+                client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+                return
+            }
+            let (statusCode, data) = Self.configuredResponse
+            guard let response = HTTPURLResponse(
+                url: url,
+                statusCode: statusCode,
+                httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"]
+            ) else {
+                client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+                return
+            }
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        }
+
+        override func stopLoading() {}
     }
 
     func testConversationMessagesCannotBeReadByAnotherAccount() throws {
@@ -499,6 +549,68 @@ final class AccountIsolationTests: XCTestCase {
         XCTAssertTrue(missingModelMessage.contains("404"))
         XCTAssertTrue(providerMessage.localizedCaseInsensitiveContains("temporarily unavailable"))
         XCTAssertTrue(providerMessage.contains("503"))
+    }
+
+    func testOpenRouterClientSurfacesProviderErrorsAndAcceptsValidReplies() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubbedURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let tutor = OpenRouterTutor(urlSession: session)
+        let turns = [ChatTurn(role: "user", content: "你好")]
+
+        for statusCode in [404, 429, 503] {
+            StubbedURLProtocol.configure(statusCode: statusCode, data: Data())
+            do {
+                _ = try await tutor.reply(
+                    to: turns,
+                    apiKey: "test-key",
+                    model: "test/model",
+                    temperature: 0.2,
+                    maxTokens: 64,
+                    tutorContext: "Beginner"
+                )
+                XCTFail("Expected HTTP \(statusCode) to be rejected")
+            } catch let error as TutorServiceError {
+                guard case .providerRejected(let actualStatus) = error else {
+                    return XCTFail("Unexpected tutor error: \(error)")
+                }
+                XCTAssertEqual(actualStatus, statusCode)
+            }
+        }
+
+        StubbedURLProtocol.configure(
+            statusCode: 200,
+            data: Data(#"{"choices":[{"message":{"content":"你好！"}}]}"#.utf8)
+        )
+        let reply = try await tutor.reply(
+            to: turns,
+            apiKey: "test-key",
+            model: "test/model",
+            temperature: 0.2,
+            maxTokens: 64,
+            tutorContext: "Beginner"
+        )
+        XCTAssertEqual(reply, "你好！")
+    }
+
+    func testOpenRouterKeysAreIsolatedByLearnerAndCanBeDeleted() throws {
+        let store = OpenRouterKeyStore()
+        let firstLearner = UUID()
+        let secondLearner = UUID()
+        defer {
+            try? store.delete(for: firstLearner)
+            try? store.delete(for: secondLearner)
+        }
+
+        try store.save("first-test-key", for: firstLearner)
+        try store.save("second-test-key", for: secondLearner)
+
+        XCTAssertEqual(try store.load(for: firstLearner), "first-test-key")
+        XCTAssertEqual(try store.load(for: secondLearner), "second-test-key")
+        try store.delete(for: firstLearner)
+        XCTAssertNil(try store.load(for: firstLearner))
+        XCTAssertEqual(try store.load(for: secondLearner), "second-test-key")
     }
 
     func testVocabularyWorksheetCreatesRecallPagesAndAnswerKey() throws {

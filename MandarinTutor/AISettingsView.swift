@@ -304,6 +304,10 @@ struct AISettingsView: View {
                     url.stopAccessingSecurityScopedResource()
                 }
             }
+            if let fileSize = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+               fileSize > 50 * 1_024 * 1_024 {
+                throw AccountBackupError.tooLarge
+            }
             let data = try Data(contentsOf: url)
             guard data.count <= 50 * 1_024 * 1_024 else {
                 throw AccountBackupError.tooLarge
