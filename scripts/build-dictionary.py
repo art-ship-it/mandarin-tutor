@@ -141,10 +141,11 @@ def readable_gloss(gloss):
         marked = " ".join(mark_syllable(p) for p in pinyin.replace(",", " ").split())
         return f"{word} ({marked})" if word else marked
 
-    text = REFERENCE.sub(replace, gloss)
-    if text.startswith("CL:"):
-        text = "measure word: " + text[3:].replace(",", ", ")
-    return " ".join(text.split())
+    # The prefix comes off first, or the reference pattern would swallow it.
+    if gloss.startswith("CL:"):
+        words = REFERENCE.sub(replace, gloss[3:].replace(",", ", "))
+        return " ".join(f"measure word: {words}".split())
+    return " ".join(REFERENCE.sub(replace, gloss).split())
 
 
 def gloss_keys(glosses):

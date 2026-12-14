@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct TutorConversationView: View {
     @Environment(\.dismiss) private var dismiss
@@ -16,6 +17,8 @@ struct TutorConversationView: View {
     @State private var pendingRequestID: UUID?
     @State private var errorMessage: String?
     @State private var isShowingSettings = false
+    @State private var isShowingMemory = false
+    @State private var newlyRemembered: [String] = []
 
     private let keyStore = OpenRouterKeyStore()
     private let tutor = OpenRouterTutor()
@@ -43,7 +46,7 @@ struct TutorConversationView: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 16) {
-                            Text("Text messages are sent to OpenRouter using your API key. Provider usage may incur charges.")
+                            Text("Your tutor is an AI and can make mistakes, including in characters, pinyin and grammar. Check important points in the dictionary. Messages, your level and saved notes are sent to OpenRouter using your API key, and usage may incur charges.")
                                 .font(TutorType.caption)
                                 .foregroundStyle(TutorPalette.mutedInk)
                                 .padding(14)
@@ -53,6 +56,12 @@ struct TutorConversationView: View {
                             ForEach(turns.indices, id: \.self) { index in
                                 messageBubble(turns[index])
                                     .id(index)
+                            }
+
+                            ForEach(newlyRemembered, id: \.self) { note in
+                                Label("Remembered: \(note)", systemImage: "bookmark.fill")
+                                    .font(TutorType.caption)
+                                    .foregroundStyle(TutorPalette.success)
                             }
 
                             if isSending {
@@ -73,6 +82,17 @@ struct TutorConversationView: View {
                                     .padding(12)
                                     .background(TutorPalette.card, in: RoundedRectangle(cornerRadius: 12))
                             }
+
+                            if !isSending, conversationID != nil, ChatHistory.awaitsReply(turns) {
+                                Button(action: retry) {
+                                    Label("Ask for the reply again", systemImage: "arrow.clockwise")
+                                        .font(TutorType.caption.weight(.semibold))
+                                        .foregroundStyle(TutorPalette.cinnabar)
+                                        .padding(.vertical, 8)
+                                }
+                                .buttonStyle(.plain)
+                                .id("retry")
+                            }
                         }
                         .padding(20)
                         .frame(maxWidth: 760, alignment: .leading)
@@ -83,6 +103,9 @@ struct TutorConversationView: View {
                         withAnimation(.easeOut(duration: 0.2)) {
                             proxy.scrollTo(count - 1, anchor: .bottom)
                         }
+                    }
+                    .onChange(of: isSending) { _, sending in
+                        if sending { proxy.scrollTo("sending", anchor: .bottom) }
                     }
                 }
 
@@ -97,12 +120,25 @@ struct TutorConversationView: View {
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
+                        isShowingMemory = true
+                    } label: {
+                        Image(systemName: "bookmark")
+                            .accessibilityLabel("Tutor memory")
+                    }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
                         isShowingSettings = true
                     } label: {
                         Image(systemName: "key.horizontal")
                             .accessibilityLabel("AI settings")
                     }
                 }
+            }
+            .sheet(isPresented: $isShowingMemory) {
+                TutorMemoryView(learning: learning, accountID: accountID)
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
             }
             .sheet(isPresented: $isShowingSettings) {
                 AISettingsView(accounts: accounts, learning: learning, accountID: accountID)
@@ -113,6 +149,9 @@ struct TutorConversationView: View {
         .task {
             loadConversation()
         }
+        .onDisappear {
+            cancelRequest()
+        }
         .onChange(of: sessions.activeAccountID) { _, activeID in
             guard activeID != accountID else { return }
             turns.removeAll()
@@ -121,6 +160,7 @@ struct TutorConversationView: View {
             pendingRequestID = nil
             errorMessage = nil
             conversationID = nil
+            newlyRemembered = []
             dismiss()
         }
     }
@@ -168,7 +208,7 @@ struct TutorConversationView: View {
     private func messageBubble(_ turn: ChatTurn) -> some View {
         HStack {
             if turn.role == "assistant" { Spacer(minLength: 30) }
-            Text(turn.content)
+            Text(turn.role == "user" ? AttributedString(turn.content) : TutorMarkdown.attributed(turn.content))
                 .font(TutorType.body)
                 .foregroundStyle(turn.role == "user" ? .white : TutorPalette.ink)
                 .padding(14)
@@ -176,6 +216,18 @@ struct TutorConversationView: View {
                     turn.role == "user" ? TutorPalette.ink : TutorPalette.card,
                     in: RoundedRectangle(cornerRadius: 16, style: .continuous)
                 )
+                .contextMenu {
+                    Button {
+                        UIPasteboard.general.string = turn.content
+                    } label: {
+                        Label("Copy", systemImage: "doc.on.doc")
+                    }
+                    Button {
+                        remember(turn.content)
+                    } label: {
+                        Label("Remember this", systemImage: "bookmark")
+                    }
+                }
                 .frame(maxWidth: 560, alignment: turn.role == "user" ? .trailing : .leading)
             if turn.role == "user" { Spacer(minLength: 30) }
         }
@@ -201,22 +253,8 @@ struct TutorConversationView: View {
             errorMessage = "Keep each message under \(maximumMessageLength) characters."
             return
         }
-        guard let scope = sessions.activeScope, scope.accountID == accountID else {
-            errorMessage = "Unlock this profile before starting a conversation."
-            return
-        }
-        guard let account = accounts.accounts.first(where: { $0.id == accountID }) else {
-            errorMessage = AccountError.accountNotFound.localizedDescription
-            return
-        }
-
+        guard let request = preparedRequest() else { return }
         do {
-            guard let apiKey = try keyStore.load(for: accountID), !apiKey.isEmpty else {
-                errorMessage = TutorServiceError.missingAPIKey.localizedDescription
-                isShowingSettings = true
-                return
-            }
-            let tutorContext = try learning.tutorContext(for: accountID)
             let sessionID: UUID
             if let conversationID {
                 sessionID = conversationID
@@ -228,37 +266,76 @@ struct TutorConversationView: View {
                 conversationTitle = title
             }
             _ = try accounts.createMessage(in: sessionID, for: accountID, role: "user", content: text)
-            let prompt = Array((turns + [ChatTurn(role: "user", content: text)]).suffix(12))
-            turns = prompt
+            turns.append(ChatTurn(role: "user", content: text))
             draft = ""
-            errorMessage = nil
-            sessions.storeDraft(nil, scope: scope)
+            sessions.storeDraft(nil, scope: request.scope)
             onConversationUpdated()
-            requestTutorReply(
-                to: prompt,
-                sessionID: sessionID,
-                apiKey: apiKey,
-                model: account.aiModel,
-                temperature: account.aiTemperature,
-                maxTokens: Int(account.aiMaxTokens),
-                tutorContext: tutorContext,
-                scope: scope
-            )
+            requestTutorReply(for: request, sessionID: sessionID)
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
-    private func requestTutorReply(
-        to prompt: [ChatTurn],
-        sessionID: UUID,
-        apiKey: String,
-        model: String,
-        temperature: Double,
-        maxTokens: Int,
-        tutorContext: String,
-        scope: AccountSessionScope
-    ) {
+    /// Asks again for a reply that failed, was cancelled or never arrived.
+    private func retry() {
+        guard !isSending, ChatHistory.awaitsReply(turns), let conversationID,
+              let request = preparedRequest() else { return }
+        requestTutorReply(for: request, sessionID: conversationID)
+    }
+
+    private struct PreparedRequest {
+        let scope: AccountSessionScope
+        let apiKey: String
+        let model: String
+        let temperature: Double
+        let maxTokens: Int
+        let tutorContext: String
+    }
+
+    /// Checks that a request can be made before anything is saved.
+    private func preparedRequest() -> PreparedRequest? {
+        guard let scope = sessions.activeScope, scope.accountID == accountID else {
+            errorMessage = "Unlock this profile before starting a conversation."
+            return nil
+        }
+        guard let account = accounts.accounts.first(where: { $0.id == accountID }) else {
+            errorMessage = AccountError.accountNotFound.localizedDescription
+            return nil
+        }
+        do {
+            guard let apiKey = try keyStore.load(for: accountID), !apiKey.isEmpty else {
+                errorMessage = TutorServiceError.missingAPIKey.localizedDescription
+                isShowingSettings = true
+                return nil
+            }
+            errorMessage = nil
+            return PreparedRequest(
+                scope: scope,
+                apiKey: apiKey,
+                model: account.aiModel,
+                temperature: account.aiTemperature,
+                maxTokens: Int(account.aiMaxTokens),
+                tutorContext: try learning.tutorContext(for: accountID)
+            )
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    private func remember(_ text: String) {
+        do {
+            if try learning.addMemory(for: accountID, kind: .note, content: text) != nil {
+                newlyRemembered.append(String(text.prefix(80)))
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func requestTutorReply(for request: PreparedRequest, sessionID: UUID) {
+        let prompt = ChatHistory.prompt(from: turns)
+        let scope = request.scope
         let requestID = UUID()
         pendingRequestID = requestID
         isSending = true
@@ -266,16 +343,26 @@ struct TutorConversationView: View {
             do {
                 let response = try await tutor.reply(
                     to: prompt,
-                    apiKey: apiKey,
-                    model: model,
-                    temperature: temperature,
-                    maxTokens: maxTokens,
-                    tutorContext: tutorContext
+                    apiKey: request.apiKey,
+                    model: request.model,
+                    temperature: request.temperature,
+                    maxTokens: request.maxTokens,
+                    tutorContext: request.tutorContext
                 )
                 guard !Task.isCancelled, sessions.activeScope == scope else { return }
-                _ = try accounts.createMessage(in: sessionID, for: accountID, role: "assistant", content: response)
-                turns.append(ChatTurn(role: "assistant", content: response))
-                sessions.cacheResponse(response, for: requestID.uuidString, scope: scope)
+                let reply = TutorReply.parse(response)
+                _ = try accounts.createMessage(in: sessionID, for: accountID, role: "assistant", content: reply.text)
+                turns.append(ChatTurn(role: "assistant", content: reply.text))
+                sessions.cacheResponse(reply.text, for: requestID.uuidString, scope: scope)
+                for memory in reply.memories {
+                    let saved = try learning.addMemory(
+                        for: accountID,
+                        kind: memory.kind,
+                        content: memory.content,
+                        source: "tutor"
+                    )
+                    if saved != nil { newlyRemembered.append(memory.content) }
+                }
                 onConversationUpdated()
             } catch is CancellationError {
                 return

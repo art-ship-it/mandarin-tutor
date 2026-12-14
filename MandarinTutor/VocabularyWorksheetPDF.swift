@@ -416,7 +416,7 @@ enum DictationWorksheetPDFRenderer {
         )
         draw(
             "Meaning: \(word.meaning)",
-            in: CGRect(x: 302, y: y + 7, width: 240, height: 20),
+            in: CGRect(x: 302, y: y + 7, width: 240, height: 26),
             font: UIFont.systemFont(ofSize: 10),
             color: UIColor(TutorPalette.ink)
         )

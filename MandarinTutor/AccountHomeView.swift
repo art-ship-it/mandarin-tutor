@@ -1,6 +1,16 @@
 import SwiftUI
 
 struct AccountHomeView: View {
+    /// Coming back after longer than this asks for the PIN again.
+    static let backgroundLockDelay: TimeInterval = 5 * 60
+
+    static func shouldLock(backgroundedAt: Date?, now: Date) -> Bool {
+        guard let backgroundedAt else { return false }
+        return now.timeIntervalSince(backgroundedAt) >= backgroundLockDelay
+    }
+
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var backgroundedAt: Date?
     @ObservedObject var accounts: AccountRepository
     @ObservedObject var sessions: AccountSessionCoordinator
     @State private var editor: EditorRoute?
@@ -31,6 +41,23 @@ struct AccountHomeView: View {
             }
             .background(TutorPalette.paper.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
+            .task { TemporaryExports.removeAll() }
+            .onChange(of: sessions.activeAccountID) { _, _ in
+                TemporaryExports.removeAll()
+            }
+            .onChange(of: scenePhase) { _, phase in
+                switch phase {
+                case .background:
+                    backgroundedAt = Date()
+                case .active:
+                    if Self.shouldLock(backgroundedAt: backgroundedAt, now: Date()) {
+                        sessions.activate(accountID: nil)
+                    }
+                    backgroundedAt = nil
+                default:
+                    break
+                }
+            }
             .sheet(item: $editor) { route in
                 AccountProfileSheet(
                     accounts: accounts,

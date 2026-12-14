@@ -395,6 +395,15 @@ final class AccountRepository: ObservableObject {
         return try context.fetch(request)
     }
 
+    /// Removes one conversation and its messages from this learner only.
+    func deleteSession(_ sessionID: UUID, accountID: UUID) throws {
+        guard let session = try findSession(sessionID, accountID: accountID) else {
+            throw AccountError.sessionNotFound
+        }
+        context.delete(session)
+        try context.save()
+    }
+
     func deleteAccount(_ accountID: UUID) throws {
         guard let account = try findAccount(accountID) else { throw AccountError.accountNotFound }
         context.delete(account)

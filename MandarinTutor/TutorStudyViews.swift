@@ -11,6 +11,7 @@ struct TutorStudyDashboard: View {
     @State private var recentSessions: [TutorSession] = []
     @State private var sheet: DashboardSheet?
     @State private var loadError: String?
+    @State private var studySecondsToday = 0
 
     private let columns = [GridItem(.adaptive(minimum: 250), spacing: 16)]
 
@@ -62,9 +63,12 @@ struct TutorStudyDashboard: View {
             }
             .paperCard()
 
-            HStack(spacing: 10) {
+            DailyGoalCard(seconds: studySecondsToday, goalMinutes: Int(account.dailyGoalMinutes))
+
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {
                 dashboardButton("Dictionary", symbol: "character.magnify") { sheet = .dictionary }
                 dashboardButton("Voice", symbol: "waveform") { sheet = .voice(nil) }
+                dashboardButton("Say it", symbol: "mouth") { sheet = .pronunciation }
                 dashboardButton("Vocabulary", symbol: "character.book.closed") { sheet = .vocabulary }
                 dashboardButton("Homework", symbol: "checklist") { sheet = .homework }
                 dashboardButton("Progress", symbol: "chart.xyaxis.line") { sheet = .progress }
@@ -132,7 +136,7 @@ struct TutorStudyDashboard: View {
                     }
                     .buttonStyle(.plain)
                 }
-                Text("Ask about a phrase, practice a dialogue, or get a gentle correction. Messages are sent to OpenRouter when you choose to chat.")
+                Text("Ask about a phrase, practise a dialogue, or get a gentle correction. Messages are sent to OpenRouter when you choose to chat. Touch and hold a conversation to delete it.")
                     .font(TutorType.body)
                     .foregroundStyle(TutorPalette.mutedInk)
                     .fixedSize(horizontal: false, vertical: true)
@@ -167,6 +171,11 @@ struct TutorStudyDashboard: View {
                             .paperCard()
                         }
                         .buttonStyle(.plain)
+                        .contextMenu {
+                            Button("Delete conversation", role: .destructive) {
+                                deleteConversation(conversation.id)
+                            }
+                        }
                     }
                 }
             }
@@ -213,6 +222,11 @@ struct TutorStudyDashboard: View {
                             .paperCard()
                         }
                         .buttonStyle(.plain)
+                        .contextMenu {
+                            Button("Delete practice", role: .destructive) {
+                                deleteConversation(voiceSession.id)
+                            }
+                        }
                     }
                 }
             }
@@ -255,93 +269,103 @@ struct TutorStudyDashboard: View {
         .task(id: account.id) {
             refresh()
         }
+        .onChange(of: learning.changeID) { _, _ in
+            refreshStudyTime()
+        }
         .sheet(item: $sheet) { destination in
-            switch destination {
-            case .dictionary:
-                DictionaryBrowserView(learner: learnerContext)
+            Group {
+                switch destination {
+                case .pronunciation:
+                    PronunciationPracticeView(learner: learnerContext, learningLevel: account.learningLevel)
+                        .presentationDetents([.large])
+                        .presentationDragIndicator(.visible)
+                case .dictionary:
+                    DictionaryBrowserView(learner: learnerContext)
+                        .presentationDetents([.large])
+                        .presentationDragIndicator(.visible)
+                case .settings:
+                    AISettingsView(accounts: accounts, learning: learning, accountID: account.id)
+                        .presentationDetents([.medium, .large])
+                        .presentationDragIndicator(.visible)
+                case .vocabulary:
+                    VocabularyLibraryView(
+                        learning: learning,
+                        sessions: sessions,
+                        accountID: account.id,
+                        speechRate: account.speechRate,
+                        voiceIdentifier: account.mandarinVoiceIdentifier
+                    )
+                        .presentationDetents([.large])
+                        .presentationDragIndicator(.visible)
+                case .homework:
+                    HomeworkListView(learning: learning, sessions: sessions, accounts: accounts, accountID: account.id)
+                        .presentationDetents([.large])
+                        .presentationDragIndicator(.visible)
+                case .progress:
+                    LearningProgressView(learning: learning, sessions: sessions, accountID: account.id)
+                        .presentationDetents([.large])
+                        .presentationDragIndicator(.visible)
+                case .reading:
+                    ReadingPracticeLibraryView(
+                        accountID: account.id,
+                        accounts: accounts,
+                        sessions: sessions,
+                        learning: learning
+                    ) {
+                        refresh()
+                    }
                     .presentationDetents([.large])
                     .presentationDragIndicator(.visible)
-            case .settings:
-                AISettingsView(accounts: accounts, learning: learning, accountID: account.id)
-                    .presentationDetents([.medium, .large])
-                    .presentationDragIndicator(.visible)
-            case .vocabulary:
-                VocabularyLibraryView(
-                    learning: learning,
-                    sessions: sessions,
-                    accountID: account.id,
-                    speechRate: account.speechRate,
-                    voiceIdentifier: account.mandarinVoiceIdentifier
-                )
+                case .listening:
+                    ListeningPracticeLibraryView(
+                        accountID: account.id,
+                        accounts: accounts,
+                        sessions: sessions,
+                        learning: learning,
+                        speechRate: account.speechRate,
+                        voiceIdentifier: account.mandarinVoiceIdentifier
+                    ) {
+                        refresh()
+                    }
                     .presentationDetents([.large])
                     .presentationDragIndicator(.visible)
-            case .homework:
-                HomeworkListView(learning: learning, sessions: sessions, accounts: accounts, accountID: account.id)
+                case .writing:
+                    CharacterWritingLabView(learning: learning, sessions: sessions, accountID: account.id)
+                        .presentationDetents([.large])
+                        .presentationDragIndicator(.visible)
+                case .voice(let sessionID):
+                    VoicePracticeView(
+                        accountID: account.id,
+                        accounts: accounts,
+                        sessions: sessions,
+                        learning: learning,
+                        existingSessionID: sessionID
+                    ) {
+                        refresh()
+                    }
                     .presentationDetents([.large])
                     .presentationDragIndicator(.visible)
-            case .progress:
-                LearningProgressView(learning: learning, sessions: sessions, accountID: account.id)
+                case .lesson(let lesson):
+                    GuidedLessonView(lesson: lesson, accountID: account.id, accounts: accounts, learning: learning) {
+                        refresh()
+                    }
                     .presentationDetents([.large])
                     .presentationDragIndicator(.visible)
-            case .reading:
-                ReadingPracticeLibraryView(
-                    accountID: account.id,
-                    accounts: accounts,
-                    sessions: sessions,
-                    learning: learning
-                ) {
-                    refresh()
-                }
-                .presentationDetents([.large])
-                .presentationDragIndicator(.visible)
-            case .listening:
-                ListeningPracticeLibraryView(
-                    accountID: account.id,
-                    accounts: accounts,
-                    sessions: sessions,
-                    learning: learning,
-                    speechRate: account.speechRate,
-                    voiceIdentifier: account.mandarinVoiceIdentifier
-                ) {
-                    refresh()
-                }
-                .presentationDetents([.large])
-                .presentationDragIndicator(.visible)
-            case .writing:
-                CharacterWritingLabView(learning: learning, sessions: sessions, accountID: account.id)
+                case .conversation(let sessionID):
+                    TutorConversationView(
+                        accountID: account.id,
+                        accounts: accounts,
+                        sessions: sessions,
+                        learning: learning,
+                        existingSessionID: sessionID
+                    ) {
+                        refresh()
+                    }
                     .presentationDetents([.large])
                     .presentationDragIndicator(.visible)
-            case .voice(let sessionID):
-                VoicePracticeView(
-                    accountID: account.id,
-                    accounts: accounts,
-                    sessions: sessions,
-                    learning: learning,
-                    existingSessionID: sessionID
-                ) {
-                    refresh()
                 }
-                .presentationDetents([.large])
-                .presentationDragIndicator(.visible)
-            case .lesson(let lesson):
-                GuidedLessonView(lesson: lesson, accountID: account.id, accounts: accounts, learning: learning) {
-                    refresh()
-                }
-                .presentationDetents([.large])
-                .presentationDragIndicator(.visible)
-            case .conversation(let sessionID):
-                TutorConversationView(
-                    accountID: account.id,
-                    accounts: accounts,
-                    sessions: sessions,
-                    learning: learning,
-                    existingSessionID: sessionID
-                ) {
-                    refresh()
-                }
-                .presentationDetents([.large])
-                .presentationDragIndicator(.visible)
             }
+            .tracksStudyTime(learning: learning, accountID: account.id, isEnabled: destination.countsAsStudy)
         }
     }
 
@@ -378,10 +402,25 @@ struct TutorStudyDashboard: View {
         } catch {
             loadError = error.localizedDescription
         }
+        refreshStudyTime()
+    }
+
+    private func refreshStudyTime() {
+        studySecondsToday = (try? learning.studySeconds(for: account.id)) ?? 0
+    }
+
+    private func deleteConversation(_ id: UUID) {
+        do {
+            try accounts.deleteSession(id, accountID: account.id)
+            refresh()
+        } catch {
+            loadError = error.localizedDescription
+        }
     }
 }
 
 private enum DashboardSheet: Identifiable {
+    case pronunciation
     case dictionary
     case settings
     case vocabulary
@@ -394,8 +433,17 @@ private enum DashboardSheet: Identifiable {
     case lesson(MandarinLesson)
     case conversation(UUID?)
 
+    var countsAsStudy: Bool {
+        switch self {
+        case .settings, .progress: return false
+        default: return true
+        }
+    }
+
     var id: String {
         switch self {
+        case .pronunciation:
+            return "pronunciation"
         case .dictionary:
             return "dictionary"
         case .settings:

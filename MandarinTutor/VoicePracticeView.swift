@@ -2,6 +2,7 @@ import AVFoundation
 import Combine
 import Speech
 import SwiftUI
+import UIKit
 
 enum VoiceInputLanguage: String, CaseIterable, Identifiable {
     case mandarin
@@ -9,12 +10,46 @@ enum VoiceInputLanguage: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
     var title: String { self == .mandarin ? "Mandarin" : "English" }
-    var localeIdentifier: String { self == .mandarin ? "zh-CN" : "en-US" }
+    var localeIdentifier: String { self == .mandarin ? "zh-CN" : "en-GB" }
+}
+
+enum VoicePermission: Equatable, Sendable {
+    case granted
+    case speechDenied
+    case microphoneDenied
+
+    var message: String? {
+        switch self {
+        case .granted: return nil
+        case .speechDenied: return "Allow Speech Recognition in Settings to use voice practice."
+        case .microphoneDenied: return "Allow microphone access in Settings to use voice practice."
+        }
+    }
+
+    /// Asks for both permissions the first time and reports what was decided.
+    static func requestFromSystem() async -> VoicePermission {
+        var speechStatus = SFSpeechRecognizer.authorizationStatus()
+        if speechStatus == .notDetermined {
+            speechStatus = await withCheckedContinuation { continuation in
+                SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
+            }
+        }
+        guard speechStatus == .authorized else { return .speechDenied }
+
+        if AVAudioApplication.shared.recordPermission == .undetermined {
+            let granted = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                AVAudioApplication.requestRecordPermission { continuation.resume(returning: $0) }
+            }
+            return granted ? .granted : .microphoneDenied
+        }
+        return AVAudioApplication.shared.recordPermission == .granted ? .granted : .microphoneDenied
+    }
 }
 
 @MainActor
 struct VoicePracticeView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var accounts: AccountRepository
     @ObservedObject var sessions: AccountSessionCoordinator
     @ObservedObject var learning: LearningRepository
@@ -33,6 +68,8 @@ struct VoicePracticeView: View {
     @State private var isShowingSettings = false
     @State private var errorMessage: String?
     @State private var conversationTitle = "Voice practice"
+    @State private var newlyRemembered: [String] = []
+    @AppStorage private var readsEnglish: Bool
 
     private let keyStore = OpenRouterKeyStore()
     private let tutor = OpenRouterTutor()
@@ -53,6 +90,7 @@ struct VoicePracticeView: View {
         self.existingSessionID = existingSessionID
         self.onConversationUpdated = onConversationUpdated
         _conversationID = State(initialValue: existingSessionID)
+        _readsEnglish = AppStorage(wrappedValue: false, "voice.readsEnglish.\(accountID.uuidString)")
     }
 
     var body: some View {
@@ -156,6 +194,22 @@ struct VoicePracticeView: View {
                                 .font(TutorType.caption)
                                 .foregroundStyle(TutorPalette.cinnabar)
                         }
+                        if speech.needsPermissionSettings {
+                            OpenSettingsButton()
+                        }
+                        if !isSending, conversationID != nil, ChatHistory.awaitsReply(turns) {
+                            Button(action: retry) {
+                                Label("Ask for the reply again", systemImage: "arrow.clockwise")
+                                    .font(TutorType.caption.weight(.semibold))
+                                    .foregroundStyle(TutorPalette.cinnabar)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        ForEach(newlyRemembered, id: \.self) { note in
+                            Label("Remembered: \(note)", systemImage: "bookmark.fill")
+                                .font(TutorType.caption)
+                                .foregroundStyle(TutorPalette.success)
+                        }
                     }
                     .paperCard()
 
@@ -170,6 +224,10 @@ struct VoicePracticeView: View {
                                 .foregroundStyle(TutorPalette.mutedInk)
                         }
                         Slider(value: $speechRate, in: 0.35...0.5, step: 0.01)
+                            .tint(TutorPalette.cinnabar)
+                            .accessibilityLabel("Mandarin speaking speed")
+                        Toggle("Also read English explanations", isOn: $readsEnglish)
+                            .font(TutorType.caption)
                             .tint(TutorPalette.cinnabar)
                     }
                     .paperCard()
@@ -239,6 +297,9 @@ struct VoicePracticeView: View {
         .onChange(of: isShowingSettings) { wasShowing, isShowing in
             if wasShowing && !isShowing { loadVoicePreferences() }
         }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { speech.stopAndReset() }
+        }
         .onChange(of: sessions.activeAccountID) { _, activeID in
             guard activeID != accountID else { return }
             speech.stopAndReset()
@@ -246,6 +307,7 @@ struct VoicePracticeView: View {
             conversationID = nil
             pendingRequestID = nil
             isSending = false
+            newlyRemembered = []
             dismiss()
         }
         .onDisappear {
@@ -263,18 +325,33 @@ struct VoicePracticeView: View {
 
     private var statusDetail: String {
         if speech.isListening { return "Speak naturally. Your transcription will appear below." }
-        if speech.isSpeaking { return "The tutor’s Chinese response is being read aloud." }
+        if speech.isSpeaking { return "The tutor’s reply is being read aloud." }
         return "Choose an input language, speak a phrase, and send its transcription to your tutor."
     }
 
     @ViewBuilder
     private func voiceMessage(_ turn: ChatTurn) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(turn.role == "user" ? "YOU" : "TUTOR")
-                .font(.system(size: 10, weight: .semibold, design: .rounded))
-                .tracking(1)
-                .foregroundStyle(TutorPalette.cinnabar)
-            Text(turn.content)
+            HStack {
+                Text(turn.role == "user" ? "YOU" : "TUTOR")
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .tracking(1)
+                    .foregroundStyle(TutorPalette.cinnabar)
+                Spacer()
+                if turn.role == "assistant" {
+                    Button {
+                        play(turn.content)
+                    } label: {
+                        Image(systemName: "speaker.wave.2")
+                            .foregroundStyle(TutorPalette.cinnabar)
+                            .frame(width: 44, height: 28)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(speech.isListening)
+                    .accessibilityLabel("Read this reply aloud")
+                }
+            }
+            Text(turn.role == "user" ? AttributedString(turn.content) : TutorMarkdown.attributed(turn.content))
                 .font(TutorType.body)
                 .foregroundStyle(TutorPalette.ink)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -305,6 +382,15 @@ struct VoicePracticeView: View {
         mandarinVoiceIdentifier = account.mandarinVoiceIdentifier
     }
 
+    private func play(_ text: String) {
+        speech.speakMandarin(
+            text,
+            rate: speechRate,
+            voiceIdentifier: mandarinVoiceIdentifier,
+            includeEnglish: readsEnglish
+        )
+    }
+
     private func sendTranscript() {
         let text = speech.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
@@ -312,22 +398,10 @@ struct VoicePracticeView: View {
             errorMessage = "Keep each spoken message under \(maximumMessageLength) characters."
             return
         }
-        guard let scope = sessions.activeScope, scope.accountID == accountID else {
-            errorMessage = "Unlock this profile before starting voice practice."
-            return
-        }
-        guard let account = accounts.accounts.first(where: { $0.id == accountID }) else {
-            errorMessage = AccountError.accountNotFound.localizedDescription
-            return
-        }
-
+        // A late recognition result must not refill the box after sending.
+        speech.cancelListening()
+        guard let request = preparedRequest() else { return }
         do {
-            guard let apiKey = try keyStore.load(for: accountID), !apiKey.isEmpty else {
-                errorMessage = TutorServiceError.missingAPIKey.localizedDescription
-                isShowingSettings = true
-                return
-            }
-            let tutorContext = try learning.tutorContext(for: accountID)
             let sessionID: UUID
             if let conversationID {
                 sessionID = conversationID
@@ -340,45 +414,76 @@ struct VoicePracticeView: View {
             }
 
             _ = try accounts.createMessage(in: sessionID, for: accountID, role: "user", content: text)
-            sessions.recordVoiceTranscript(text, scope: scope)
-            let voicePrompt = ChatTurn(
-                role: "user",
-                content: "Voice practice: respond in short, natural Mandarin using Chinese characters. Give a brief English correction only when useful. The learner said: \(text)"
-            )
-            let prompt = Array((turns + [voicePrompt]).suffix(12))
-            turns = Array((turns + [ChatTurn(role: "user", content: text)]).suffix(12))
+            sessions.recordVoiceTranscript(text, scope: request.scope)
+            turns.append(ChatTurn(role: "user", content: text))
             speech.transcript = ""
-            errorMessage = nil
             onConversationUpdated()
-            requestTutorReply(
-                to: prompt,
-                sessionID: sessionID,
-                apiKey: apiKey,
-                model: account.aiModel,
-                temperature: account.aiTemperature,
-                maxTokens: Int(account.aiMaxTokens),
-                tutorContext: tutorContext,
-                speechRate: speechRate,
-                voiceIdentifier: mandarinVoiceIdentifier,
-                scope: scope
-            )
+            requestTutorReply(for: request, sessionID: sessionID)
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
-    private func requestTutorReply(
-        to prompt: [ChatTurn],
-        sessionID: UUID,
-        apiKey: String,
-        model: String,
-        temperature: Double,
-        maxTokens: Int,
-        tutorContext: String,
-        speechRate: Double,
-        voiceIdentifier: String,
-        scope: AccountSessionScope
-    ) {
+    private func retry() {
+        guard !isSending, ChatHistory.awaitsReply(turns), let conversationID,
+              let request = preparedRequest() else { return }
+        requestTutorReply(for: request, sessionID: conversationID)
+    }
+
+    private struct PreparedRequest {
+        let scope: AccountSessionScope
+        let apiKey: String
+        let model: String
+        let temperature: Double
+        let maxTokens: Int
+        let tutorContext: String
+    }
+
+    private func preparedRequest() -> PreparedRequest? {
+        guard let scope = sessions.activeScope, scope.accountID == accountID else {
+            errorMessage = "Unlock this profile before starting voice practice."
+            return nil
+        }
+        guard let account = accounts.accounts.first(where: { $0.id == accountID }) else {
+            errorMessage = AccountError.accountNotFound.localizedDescription
+            return nil
+        }
+        do {
+            guard let apiKey = try keyStore.load(for: accountID), !apiKey.isEmpty else {
+                errorMessage = TutorServiceError.missingAPIKey.localizedDescription
+                isShowingSettings = true
+                return nil
+            }
+            errorMessage = nil
+            return PreparedRequest(
+                scope: scope,
+                apiKey: apiKey,
+                model: account.aiModel,
+                temperature: account.aiTemperature,
+                maxTokens: Int(account.aiMaxTokens),
+                tutorContext: try learning.tutorContext(for: accountID)
+            )
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    /// The recent conversation, with the latest words marked as spoken practice.
+    static func voicePrompt(from turns: [ChatTurn]) -> [ChatTurn] {
+        var prompt = ChatHistory.prompt(from: turns)
+        if let last = prompt.last, last.role == "user" {
+            prompt[prompt.count - 1] = ChatTurn(
+                role: "user",
+                content: "Voice practice: respond in short, natural Mandarin using Chinese characters. Give a brief English correction only when useful. The learner said: \(last.content)"
+            )
+        }
+        return prompt
+    }
+
+    private func requestTutorReply(for request: PreparedRequest, sessionID: UUID) {
+        let prompt = Self.voicePrompt(from: turns)
+        let scope = request.scope
         let requestID = UUID()
         pendingRequestID = requestID
         isSending = true
@@ -386,17 +491,28 @@ struct VoicePracticeView: View {
             do {
                 let response = try await tutor.reply(
                     to: prompt,
-                    apiKey: apiKey,
-                    model: model,
-                    temperature: temperature,
-                    maxTokens: maxTokens,
-                    tutorContext: tutorContext
+                    apiKey: request.apiKey,
+                    model: request.model,
+                    temperature: request.temperature,
+                    maxTokens: request.maxTokens,
+                    tutorContext: request.tutorContext
                 )
                 guard !Task.isCancelled, sessions.activeScope == scope else { return }
-                _ = try accounts.createMessage(in: sessionID, for: accountID, role: "assistant", content: response)
-                turns.append(ChatTurn(role: "assistant", content: response))
-                sessions.cacheResponse(response, for: requestID.uuidString, scope: scope)
-                speech.speakMandarin(response, rate: speechRate, voiceIdentifier: voiceIdentifier)
+                let reply = TutorReply.parse(response)
+                _ = try accounts.createMessage(in: sessionID, for: accountID, role: "assistant", content: reply.text)
+                turns.append(ChatTurn(role: "assistant", content: reply.text))
+                sessions.cacheResponse(reply.text, for: requestID.uuidString, scope: scope)
+                for memory in reply.memories {
+                    let saved = try learning.addMemory(
+                        for: accountID,
+                        kind: memory.kind,
+                        content: memory.content,
+                        source: "tutor"
+                    )
+                    if saved != nil { newlyRemembered.append(memory.content) }
+                }
+                // Do not talk over the learner if they have started speaking.
+                if !speech.isListening { play(reply.text) }
                 onConversationUpdated()
             } catch is CancellationError {
                 return
@@ -418,6 +534,20 @@ struct VoicePracticeView: View {
         sessions.cancelRequest(pendingRequestID, scope: scope)
         self.pendingRequestID = nil
         isSending = false
+    }
+}
+
+struct OpenSettingsButton: View {
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        Button("Open Settings") {
+            if let url = URL(string: UIApplication.openSettingsURLString) {
+                openURL(url)
+            }
+        }
+        .font(TutorType.caption.weight(.semibold))
+        .foregroundStyle(TutorPalette.cinnabar)
     }
 }
 
@@ -453,26 +583,50 @@ final class MandarinSpeechController: NSObject, ObservableObject, AVSpeechSynthe
     @Published private(set) var isListening = false
     @Published private(set) var isSpeaking = false
     @Published private(set) var errorMessage: String?
+    @Published private(set) var needsPermissionSettings = false
 
+    private let requestPermission: @Sendable () async -> VoicePermission
     private let audioEngine = AVAudioEngine()
     private let synthesizer = AVSpeechSynthesizer()
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
     private var speechRecognizer: SFSpeechRecognizer?
     private var hasInputTap = false
+    private var holdsAudioSession = false
     private var recognitionID: UUID?
+    private var startAttempt: UUID?
+    private var queuedUtterances: Set<ObjectIdentifier> = []
+    /// Languages where on-device recognition failed and the learner was told.
+    private var onlineLocales: Set<String> = []
 
-    override init() {
+    override convenience init() {
+        self.init(requestPermission: { await VoicePermission.requestFromSystem() })
+    }
+
+    init(requestPermission: @escaping @Sendable () async -> VoicePermission) {
+        self.requestPermission = requestPermission
         super.init()
         synthesizer.delegate = self
     }
 
     func startListening(localeIdentifier: String) async {
-        guard await requestPermissions() else { return }
         stopSpeaking()
         cancelRecognition()
         transcript = ""
         errorMessage = nil
+        needsPermissionSettings = false
+
+        let attempt = UUID()
+        startAttempt = attempt
+        let permission = await requestPermission()
+        // The screen may have closed or the learner changed while iPadOS asked.
+        guard startAttempt == attempt else { return }
+        startAttempt = nil
+        if let message = permission.message {
+            errorMessage = message
+            needsPermissionSettings = true
+            return
+        }
 
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: localeIdentifier)) else {
             errorMessage = "Speech recognition is not available for this language on this device."
@@ -485,22 +639,23 @@ final class MandarinSpeechController: NSObject, ObservableObject, AVSpeechSynthe
 
         do {
             let audioSession = AVAudioSession.sharedInstance()
-            try audioSession.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .duckOthers])
+            try audioSession.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .duckOthers])
             try audioSession.setActive(true)
+            holdsAudioSession = true
 
             let request = SFSpeechAudioBufferRecognitionRequest()
             request.shouldReportPartialResults = true
-            request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
+            let onDevice = recognizer.supportsOnDeviceRecognition && !onlineLocales.contains(localeIdentifier)
+            request.requiresOnDeviceRecognition = onDevice
+            audioEngine.reset()
             let inputNode = audioEngine.inputNode
             let format = inputNode.outputFormat(forBus: 0)
-            guard format.channelCount > 0 else {
+            guard format.channelCount > 0, format.sampleRate > 0 else {
                 deactivateAudioSession()
                 errorMessage = "The microphone is not available."
                 return
             }
-            inputNode.installTap(onBus: 0, bufferSize: 1_024, format: format) { buffer, _ in
-                request.append(buffer)
-            }
+            Self.installTap(on: inputNode, format: format, request: request)
             hasInputTap = true
             audioEngine.prepare()
             try audioEngine.start()
@@ -512,15 +667,18 @@ final class MandarinSpeechController: NSObject, ObservableObject, AVSpeechSynthe
             recognitionID = currentRecognitionID
             recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
                 guard result != nil || error != nil else { return }
+                let text = result?.bestTranscription.formattedString
+                let isFinal = result?.isFinal == true
+                let failure = error.map { $0 as NSError }
                 Task { @MainActor [weak self] in
                     guard let self, self.recognitionID == currentRecognitionID else { return }
-                    if let result {
-                        self.transcript = result.bestTranscription.formattedString
+                    if let text, !text.isEmpty {
+                        self.transcript = text
                     }
-                    if let error, result?.isFinal != true {
-                        self.errorMessage = "Speech recognition ended: \(error.localizedDescription)"
+                    if let failure, !isFinal {
+                        self.report(failure, onDevice: onDevice, localeIdentifier: localeIdentifier)
                     }
-                    if result?.isFinal == true || error != nil {
+                    if isFinal || failure != nil {
                         self.stopAudioCapture()
                         self.recognitionTask = nil
                         self.recognitionID = nil
@@ -534,6 +692,7 @@ final class MandarinSpeechController: NSObject, ObservableObject, AVSpeechSynthe
         }
     }
 
+    /// Stops the microphone and waits for the final transcription.
     func stopListening() {
         guard isListening else { return }
         isListening = false
@@ -542,95 +701,114 @@ final class MandarinSpeechController: NSObject, ObservableObject, AVSpeechSynthe
         stopAudioCapture()
     }
 
+    /// Stops the microphone and ignores anything still on its way.
+    func cancelListening() {
+        cancelRecognition()
+    }
+
     func stopSpeaking() {
+        queuedUtterances.removeAll()
         if synthesizer.isSpeaking {
             synthesizer.stopSpeaking(at: .immediate)
         }
         isSpeaking = false
     }
 
-    func speakMandarin(_ response: String, rate: Double, voiceIdentifier: String) {
+    /// Reads the Chinese in a reply with a Mandarin voice and, when asked, the
+    /// English with an English one.
+    func speakMandarin(_ response: String, rate: Double, voiceIdentifier: String, includeEnglish: Bool = false) {
         stopSpeaking()
-        let allowedPunctuation: Set<UInt32> = [0xFF0C, 0x3002, 0xFF01, 0xFF1F, 0x3001, 0xFF1B, 0xFF1A]
-        let hanScalars = response.unicodeScalars.filter { scalar in
-            let value = scalar.value
-            return (0x3400...0x4DBF).contains(value)
-                || (0x4E00...0x9FFF).contains(value)
-                || (0xF900...0xFAFF).contains(value)
-                || allowedPunctuation.contains(value)
-        }
-        let mandarinText = hanScalars.map { String($0) }.joined()
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !mandarinText.isEmpty else {
-            errorMessage = "The tutor response did not contain Chinese text to read aloud."
+        stopListening()
+        let segments = SpeechSegmenter.segments(from: response, includeEnglish: includeEnglish)
+        guard !segments.isEmpty else {
+            errorMessage = "There is no Chinese text to read aloud."
             return
         }
         let selectedVoice = voiceIdentifier.isEmpty ? nil : AVSpeechSynthesisVoice(identifier: voiceIdentifier)
-        guard let voice = selectedVoice ?? AVSpeechSynthesisVoice(language: "zh-CN") else {
+        let mandarinVoice = selectedVoice ?? AVSpeechSynthesisVoice(language: "zh-CN")
+        if mandarinVoice == nil, segments.contains(where: { $0.language == .mandarin }) {
             errorMessage = "A Mandarin system voice is not installed on this device."
             return
         }
+        let englishVoice = AVSpeechSynthesisVoice(language: "en-GB")
 
-        let utterance = AVSpeechUtterance(string: mandarinText)
-        utterance.voice = voice
-        utterance.rate = Float(rate)
-        synthesizer.speak(utterance)
-        isSpeaking = true
+        // Without this, speech after recording is routed quietly or not at all.
+        let audioSession = AVAudioSession.sharedInstance()
+        try? audioSession.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+        try? audioSession.setActive(true)
+        holdsAudioSession = true
+
         errorMessage = nil
+        for segment in segments {
+            let utterance = AVSpeechUtterance(string: segment.text)
+            if segment.language == .mandarin {
+                utterance.voice = mandarinVoice
+                utterance.rate = Float(rate)
+            } else {
+                utterance.voice = englishVoice
+                utterance.rate = AVSpeechUtteranceDefaultSpeechRate
+            }
+            queuedUtterances.insert(ObjectIdentifier(utterance))
+            synthesizer.speak(utterance)
+        }
+        isSpeaking = true
     }
 
     func stopAndReset() {
+        startAttempt = nil
         cancelRecognition()
         stopSpeaking()
         transcript = ""
         errorMessage = nil
+        needsPermissionSettings = false
         deactivateAudioSession()
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        let id = ObjectIdentifier(utterance)
         Task { @MainActor [weak self] in
-            self?.isSpeaking = false
+            self?.utteranceEnded(id)
         }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        let id = ObjectIdentifier(utterance)
         Task { @MainActor [weak self] in
-            self?.isSpeaking = false
+            self?.utteranceEnded(id)
         }
     }
 
-    private func requestPermissions() async -> Bool {
-        let speechStatus: SFSpeechRecognizerAuthorizationStatus
-        if SFSpeechRecognizer.authorizationStatus() == .notDetermined {
-            speechStatus = await withCheckedContinuation { continuation in
-                SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
-            }
-        } else {
-            speechStatus = SFSpeechRecognizer.authorizationStatus()
-        }
-        guard speechStatus == .authorized else {
-            errorMessage = "Allow Speech Recognition in Settings to use voice practice."
-            return false
-        }
+    private func utteranceEnded(_ id: ObjectIdentifier) {
+        guard queuedUtterances.remove(id) != nil, queuedUtterances.isEmpty else { return }
+        isSpeaking = false
+        if !isListening { deactivateAudioSession() }
+    }
 
-        let microphoneGranted: Bool
-        if AVAudioApplication.shared.recordPermission == .undetermined {
-            microphoneGranted = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
-                AVAudioApplication.requestRecordPermission { granted in
-                    continuation.resume(returning: granted)
-                }
-            }
+    private func report(_ failure: NSError, onDevice: Bool, localeIdentifier: String) {
+        // 1110 is Apple's "no speech was heard".
+        if failure.code == 1110 {
+            errorMessage = "No speech was heard. Tap Listen and try again."
+        } else if onDevice {
+            onlineLocales.insert(localeIdentifier)
+            errorMessage = "On-device recognition failed. Tap Listen again to use Apple’s online service, which sends the recording to Apple."
         } else {
-            microphoneGranted = AVAudioApplication.shared.recordPermission == .granted
+            errorMessage = "Speech recognition ended: \(failure.localizedDescription)"
         }
-        guard microphoneGranted else {
-            errorMessage = "Allow microphone access in Settings to use voice practice."
-            return false
+    }
+
+    /// The tap runs on the audio thread, so it is created away from the main actor.
+    private nonisolated static func installTap(
+        on node: AVAudioInputNode,
+        format: AVAudioFormat,
+        request: SFSpeechAudioBufferRecognitionRequest
+    ) {
+        node.installTap(onBus: 0, bufferSize: 1_024, format: format) { buffer, _ in
+            request.append(buffer)
         }
-        return true
     }
 
     private func cancelRecognition() {
+        startAttempt = nil
         stopAudioCapture()
         recognitionRequest?.endAudio()
         recognitionTask?.cancel()
@@ -654,10 +832,9 @@ final class MandarinSpeechController: NSObject, ObservableObject, AVSpeechSynthe
     }
 
     private func deactivateAudioSession() {
-        do {
-            try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        } catch {
-            errorMessage = "Could not release the audio session: \(error.localizedDescription)"
-        }
+        guard holdsAudioSession else { return }
+        holdsAudioSession = false
+        // A busy session is released by iPadOS later; nothing for the learner to do.
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 }
