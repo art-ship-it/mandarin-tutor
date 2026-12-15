@@ -729,6 +729,7 @@ struct HomeworkListView: View {
                                     .foregroundStyle(TutorPalette.cinnabar)
                             }
                         }
+                        .accessibilityIdentifier("homework-assignment")
                         .swipeActions {
                             Button("Delete", role: .destructive) {
                                 delete(assignment)
@@ -1062,6 +1063,7 @@ private struct AIQuizHomeworkView: View {
                             }
                             .buttonStyle(.plain)
                             .disabled(isAnswered)
+                            .accessibilityIdentifier("homework-choice")
                         }
                         if isAnswered, let selectedChoice {
                             let wasCorrect = selectedChoice == question.correctAnswer

@@ -313,10 +313,10 @@ private struct AccountProfileSheet: View {
                 Section(account == nil ? "Create a PIN" : "Change PIN") {
                     SecureField(account == nil ? "4–8 digits" : "New PIN (optional)", text: $pin)
                         .keyboardType(.numberPad)
-                        .textContentType(.newPassword)
+                        .textContentType(.oneTimeCode)
                     SecureField("Confirm PIN", text: $confirmation)
                         .keyboardType(.numberPad)
-                        .textContentType(.newPassword)
+                        .textContentType(.oneTimeCode)
                 }
                 if let errorMessage {
                     Text(errorMessage)

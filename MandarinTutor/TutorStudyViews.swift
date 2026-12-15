@@ -393,6 +393,7 @@ struct TutorStudyDashboard: View {
             .paperCard()
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("dashboard.\(title)")
     }
 
     private func refresh() {

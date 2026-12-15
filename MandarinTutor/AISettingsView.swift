@@ -202,7 +202,7 @@ struct AISettingsView: View {
                 }
 
                 Section("Before you chat") {
-                    Text("Your key is stored in this device’s Keychain and kept separate for each learner. When you send a message, the latest 12 chat turns and a short structured summary of this learner’s level, preferences, and recorded progress are sent to OpenRouter.")
+                    Text("Your key is stored in this device’s Keychain and kept separate for each learner. When you send a message, the latest 12 chat turns and a short structured summary of this learner’s level, preferences, recorded progress and tutor memory notes are sent to OpenRouter.")
                     Text("The full learning history and other learners’ data are not included. OpenRouter and the selected model process the request under their own privacy terms.")
                     Text("OpenRouter and the selected model may charge for usage. Review their current pricing and privacy terms before continuing.")
                     Text("The model list is fetched from OpenRouter only when you press Refresh. Guided lessons do not require a key or network connection.")

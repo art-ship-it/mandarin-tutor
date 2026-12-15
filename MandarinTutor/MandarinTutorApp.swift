@@ -7,7 +7,12 @@ struct MandarinTutorApp: App {
 
     init() {
         do {
-            let persistence = try PersistenceController()
+            var inMemory = false
+            #if DEBUG
+            // UI tests start from an empty store that is never written to disk.
+            inMemory = ProcessInfo.processInfo.arguments.contains("-uiTesting")
+            #endif
+            let persistence = try PersistenceController(inMemory: inMemory)
             _accounts = StateObject(wrappedValue: AccountRepository(context: persistence.viewContext))
         } catch {
             fatalError("Unable to initialize the local account store: \(error.localizedDescription)")

@@ -521,6 +521,10 @@ private struct PencilCanvasView: UIViewRepresentable {
         let canvas = PKCanvasView()
         canvas.delegate = context.coordinator
         canvas.drawingPolicy = .anyInput
+        canvas.accessibilityIdentifier = "writing-canvas"
+        canvas.accessibilityLabel = "Writing canvas"
+        canvas.isAccessibilityElement = true
+        canvas.accessibilityTraits = .allowsDirectInteraction
         canvas.isRulerActive = false
         canvas.isScrollEnabled = false
         canvas.backgroundColor = .clear
