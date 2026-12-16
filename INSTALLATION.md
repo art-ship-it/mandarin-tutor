@@ -2,7 +2,7 @@
 
 Mandarin Tutor is a native iPadOS application. The app target is iPad-only (`TARGETED_DEVICE_FAMILY = 2`), builds for `arm64`, and has an iPadOS 17.0 minimum deployment target. The iPad Pro 10.5-inch uses arm64.
 
-The preferred installation route for the target iPad is a palera1n rootless `.deb` installed and updated through Sileo. That distribution route is still under investigation: this repository does not yet contain a `.deb`, and no package has been installed or updated on the physical iPad. A normal IPA cannot be made Sileo-compatible merely by placing it inside a Debian archive; package layout, signing, app registration, launch and update behavior all need end-to-end verification.
+The preferred installation route for the target iPad is a palera1n rootless `.deb` installed and updated through Sileo. The package, the repository generator, the update logic and their automated checks are implemented in `packaging/rootless/`. **None of it has been installed on the physical iPad yet, and the repository has not been published**, so nothing here is a verified installation instruction until [PHYSICAL_DEVICE_TESTING.md](PHYSICAL_DEVICE_TESTING.md) has been completed. A normal IPA cannot be made Sileo-compatible by placing it inside a Debian archive; the package is built as described below.
 
 ## Build remotely with GitHub Actions
 
@@ -12,15 +12,56 @@ No Xcode installation, administrator access, Apple account, signing credential, 
 
 The workflow pins Xcode 16.4 on `macos-15`. That toolchain supports the project's iPadOS 17.0 deployment target; the hosted iPad simulator may run a newer iOS version than the deployment target.
 
-## Sileo / palera1n rootless installation status
+## Sileo / palera1n rootless package
 
 TrollStore is not a viable route for iPadOS 17.7.11: its [upstream supported-version list](https://github.com/opa334/TrollStore#trollstore) ends at iOS 17.0 and excludes 17.0.1 and later.
 
-The [palera1n project](https://github.com/palera1n/palera1n) lists A8–A11 devices, including the 10.5-inch iPad Pro, and iPadOS 15 and later in its supported-device documentation. [Sileo](https://github.com/Sileo/Sileo) is an iOS package manager, and [Procursus](https://github.com/ProcursusTeam/Procursus) provides a modern Apple-platform bootstrap. Those upstream facts establish platform context, not that this app's package is installable.
+The [palera1n project](https://github.com/palera1n/palera1n) lists A8–A11 devices, including the 10.5-inch iPad Pro, and iPadOS 15 and later. [Sileo](https://github.com/Sileo/Sileo) is the package manager and [Procursus](https://github.com/ProcursusTeam/Procursus) provides the rootless userland.
 
-The app must be packaged specifically for the palera1n rootless environment, then registered with iPadOS so its icon and launch services work. The package also needs a signing strategy that the target jailbreak accepts. Install, launch, in-place update, data preservation, and rollback have not yet been verified on the target hardware; therefore this repository does not claim that a Sileo source or `.deb` is ready.
+### How the package works
 
-Do not install an unverified package or add an unverified repository to Sileo. The remaining verification requires the actual iPad, its palera1n/Sileo environment, and a test package built for that environment. No administrator access on the Mac is assumed; builds continue on GitHub-hosted macOS runners.
+The app is not an IPA inside a `.deb`. The build:
+
+1. Takes the app bundle from the CI archive (unsigned, `arm64`, iPad-only).
+2. Removes any Xcode signature and provisioning data and signs the executable with `ldid` using `packaging/rootless/entitlements.plist`.
+3. Places it at `/var/jb/Applications/MandarinTutor.app` inside an `iphoneos-arm64` Debian package (`art.shipit.mandarintutor`, version `<marketing version>-<build number>`, `Depends: firmware (>= 17.0)`). Every file is owned by root, and nothing is installed outside `/var/jb`.
+4. `postinst` registers the app with the Home Screen using `uicache -p`, so its icon appears. `prerm` runs `uicache -u` only on removal. Maintainer scripts never delete files.
+
+The entitlements are only `application-identifier` and `keychain-access-groups`, both set to the bundle identifier. They give the Keychain a stable identity so API keys stay readable after updates. The app is **not** unsandboxed: no `no-sandbox`, `no-container` or `platform-application` entitlement is used. Per the `uicache` source in [uikittools-ng](https://github.com/ProcursusTeam/uikittools-ng), an app without those entitlements is registered with a normal data container keyed by its bundle identifier, and unregistering an app does not touch that container.
+
+### Updates and learner data
+
+- Learner profiles, PIN hashes, settings, vocabulary, homework and history live in the app's data container, not in the package. Installing a newer package replaces only the app bundle, and removing or purging the package leaves the container in place.
+- Package versions must increase. Raise `CURRENT_PROJECT_VERSION` (and `MARKETING_VERSION` for visible releases) in the Xcode project before each release. CI checks that a new build sorts after earlier ones using Debian's version rules, and the publish workflow refuses a version that is not newer than what is already published.
+- On the first launch of a new app version, the app copies its database, with its write-ahead log, into a `Backups` folder beside it (three most recent copies are kept) before the database is migrated. The live database is never deleted or replaced by the app. If an older version meets data saved by a newer one, the app shows a message and leaves the data untouched.
+- The Keychain identity is pinned in a test so it cannot change by accident.
+
+### What is checked automatically
+
+`packaging/rootless/ci-check.sh` runs in CI for every push. It tests the packaging code; builds the real archived app into a package; and checks Debian structure, the `iphoneos-arm64` architecture, required fields, version format, script shebangs and that scripts never delete files, `uicache` registration and removal, root ownership, payload paths, bundle identifier, iPad-only, minimum iPadOS, `arm64` Mach-O, icon, the `ldid` signature and exact entitlements. It then builds a repository (`Release`, `Packages`, `.gz`, `.bz2`, `.xz`, MD5/SHA1/SHA256 hashes, Sileo native depictions, icons) and validates every hash and size. A Linux job installs, upgrades, downgrades, removes and purges the package with the real `dpkg` and checks that data outside the package is untouched.
+
+### What cannot be checked without the iPad
+
+These are the real risks. Each has a line in [PHYSICAL_DEVICE_TESTING.md](PHYSICAL_DEVICE_TESTING.md):
+
+- That the iPad accepts the `ldid`-signed app and it launches from the Home Screen.
+- That the Keychain accepts the entitlements (saving and reading an API key after a restart and after an update).
+- That the data container survives a remove and reinstall on this jailbreak.
+- That `uicache` and `uikittools` are present in your Sileo/palera1n setup.
+
+**If the app is rejected at launch or Keychain access fails**, the technical fallback is a different entitlement set (for example `platform-application` plus `com.apple.private.security.no-container`, which stores data under `/var/mobile` instead of a container). That changes where data lives, so it would be a deliberate change made and tested on its own, never mixed with an update of existing data. Report the exact symptom and the iPad's syslog or crash report first.
+
+### Publishing (needs your approval; not done)
+
+Nothing is published and the repository is not enabled for GitHub Pages. When you approve:
+
+1. Merge the pull request into `main` (GitHub only lets a manually started workflow run once its file is on the default branch).
+2. In the repository's **Settings → Pages**, set the source to **GitHub Actions**.
+3. In **Actions → Publish Sileo repository → Run workflow**, type `PUBLISH` in the confirmation box.
+4. The workflow archives the app, builds and validates the package, keeps every previously published version, checks the new version is newer, and deploys `https://art-ship-it.github.io/mandarin-tutor/`.
+5. In Sileo: **Sources → +**, enter that URL, find **Mandarin Tutor**, tap **Install**, then open it from the Home Screen. Later versions show up as updates in Sileo.
+
+The repository is public, so publishing makes the app and its bundled data downloadable by anyone. Read the licence notes in the README first.
 
 ## Signed IPA fallback
 

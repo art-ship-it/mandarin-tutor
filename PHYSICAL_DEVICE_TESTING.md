@@ -37,3 +37,17 @@ The GitHub Actions IPA is unsigned and cannot be installed directly. Complete th
 - [ ] Record the exact iPadOS, jailbreak/bootstrap, signing method, package version, and install logs.
 - [ ] Install, launch from the Home Screen, update in place, verify data preservation, and test rollback. For Sileo, also verify package registration, icon/launch services, rootless paths, signatures, dependencies, and repository metadata.
 - [ ] Do not publish a Sileo source or package until every Sileo-specific step above succeeds on this iPad.
+
+## Sileo package: first real install (do this before publishing anything)
+
+Take the package from the latest successful CI run (artifact `mandarin-tutor-rootless-package-<run>`), not from a published source. Back up the iPad first.
+
+- [ ] Confirm the palera1n rootless bootstrap includes `uikittools` (`uicache` exists under `/var/jb/usr/bin`).
+- [ ] Install the `.deb` (Sileo can open a downloaded `.deb`, or use `dpkg -i` from a terminal on the iPad). Note any error text exactly.
+- [ ] The Mandarin Tutor icon appears on the Home Screen (respring if it does not, and record whether the respring was needed).
+- [ ] The app launches and stays open; create a learner and PIN.
+- [ ] Save an OpenRouter key, force-quit the app, relaunch, and confirm the key is still saved and a connection test works (this exercises the Keychain entitlements).
+- [ ] Create vocabulary, homework and a conversation, then install the *next* CI build over it. Confirm the profile, PIN, key, vocabulary, homework and history are all still present and the `Backups` folder was created.
+- [ ] Remove the package, then install it again. Record whether learner data came back. This decides whether removal is safe for learner data on this jailbreak.
+- [ ] Reboot and check the app still launches after a rootless userspace reboot.
+- [ ] If anything fails, record the exact symptom, iPadOS and palera1n versions, and any crash log or syslog lines.
