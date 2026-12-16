@@ -259,6 +259,10 @@ def describe_signature(data: bytes) -> str:
                 if bmagic == CSMAGIC_ENTITLEMENTS:
                     payload = blob[off + 8:off + blength]
                     lines.append(f"    entitlements payload {len(payload)} bytes, ends with {payload[-24:]!r}")
+                if bmagic == 0xFADE7172:
+                    lines.append(f"    DER entitlements payload: {blob[off + 8:off + blength].hex()}")
+                if bmagic == 0xFADE0C01:
+                    lines.append(f"    requirements payload: {blob[off + 8:off + blength].hex()}")
                 if bmagic == CSMAGIC_CODEDIRECTORY:
                     version, flags = struct.unpack(">II", blob[off + 8:off + 16])
                     lines.append(f"    CodeDirectory version {version:#x} flags {flags:#x} "
