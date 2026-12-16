@@ -38,7 +38,17 @@ The entitlements are only `application-identifier` and `keychain-access-groups`,
 
 ### What is checked automatically
 
-`packaging/rootless/ci-check.sh` runs in CI for every push. It tests the packaging code; builds the real archived app into a package; and checks Debian structure, the `iphoneos-arm64` architecture, required fields, version format, script shebangs and that scripts never delete files, `uicache` registration and removal, root ownership, payload paths, bundle identifier, iPad-only, minimum iPadOS, `arm64` Mach-O, icon, the `ldid` signature and exact entitlements. It then builds a repository (`Release`, `Packages`, `.gz`, `.bz2`, `.xz`, MD5/SHA1/SHA256 hashes, Sileo native depictions, icons) and validates every hash and size. A Linux job installs, upgrades, downgrades, removes and purges the package with the real `dpkg` and checks that data outside the package is untouched.
+`packaging/rootless/ci-check.sh` runs in CI for every push, on the macOS runner with the real Homebrew `ldid`. It:
+
+1. Runs the packaging unit tests (they use a stand-in `ldid` that writes a real Mach-O code signature, so they run the same on Linux and macOS).
+2. Builds the real archived app into a package and prints what `ldid -e` and `ldid -h` report for the signed executable.
+3. Validates the package: Debian structure, the `iphoneos-arm64` architecture, required fields, version format, script shebangs, that scripts never delete files, `uicache` registration and removal, root ownership, payload paths, bundle identifier, iPad-only, minimum iPadOS, `arm64` Mach-O, and icon.
+4. Verifies the signature **without trusting `ldid`'s own report**. `rootless_tools.py` reads the code signature out of the executable itself and requires that: a signature exists; every page hash in the CodeDirectory matches the file; the CodeDirectory seals the XML entitlements blob and the DER entitlements blob; the XML entitlements equal exactly `application-identifier` and `keychain-access-groups` for `art.shipit.MandarinTutor`; and the DER entitlements (the form iOS 15 and later read) decode to the same set. Exit code zero from the signing command is never treated as proof.
+5. Builds a second, later version and checks it sorts as an update, then builds a repository (`Release`, `Packages`, `.gz`, `.bz2`, `.xz`, MD5/SHA1/SHA256 hashes, Sileo native depictions, icons) and validates every hash and size.
+
+A separate Linux job installs, upgrades, downgrades, removes and purges the package with the real `dpkg` and checks that data outside the package is untouched.
+
+**A finding worth knowing.** Apple's `codesign` on the macOS runner reports "invalid entitlements blob" for the `ldid` signature. The dumped blobs show why: `ldid` writes the DER entitlements as a bare ASN.1 SET of key/value pairs, while Apple's own tool writes an APPLICATION 16 wrapper holding a version number and the dictionary. Both decode to identical entitlements. Whether iPadOS 17.7.11 on a palera1n rootless jailbreak honours `ldid`'s form is **unknown**: this is the `ldid` that jailbreak packaging normally uses, but nothing here has been observed on the iPad. That is why launching the app and saving a Keychain item are the first items in the physical checklist, and why the CI log still prints `codesign`'s opinion (informational only).
 
 ### What cannot be checked without the iPad
 

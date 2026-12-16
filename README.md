@@ -92,7 +92,7 @@ You do not need a Mac or administrator access. GitHub Actions (`.github/workflow
 
 1. XCTest unit tests on an iPad simulator.
 2. An unsigned `arm64` archive and unsigned IPA (uploaded as a workflow artifact; it cannot be installed as it is).
-3. The rootless `.deb` is built from that archive, signed with `ldid`, and checked: package layout, architecture, metadata, entitlements, repository indexes and hashes, and that a later build sorts as an update.
+3. The rootless `.deb` is built from that archive and signed with the real `ldid` on the macOS runner. CI then reads the code signature out of the executable itself and requires the exact entitlements (XML and DER, page hashes sealed), and checks package layout, architecture, metadata, repository indexes and hashes, and that a later build sorts as an update. Apple's `codesign` does not accept `ldid`'s DER form; see [INSTALLATION.md](INSTALLATION.md).
 4. A separate Linux job runs the packaging tests with the real `dpkg`, installing, upgrading, removing and purging the package in a scratch root and checking that data outside the package is untouched.
 
 Locally, with Xcode: open `MandarinTutor.xcodeproj` and run the `MandarinTutor` scheme. The packaging tests run anywhere with Python 3: `python3 -m unittest discover -s packaging/rootless/tests`.
