@@ -127,3 +127,53 @@ jobs:
           path: ${{ runner.temp }}/MandarinTutor-unsigned.ipa
           if-no-files-found: error
           retention-days: 30
+
+  ui-tests:
+    # New and not yet proven on CI, so a failure here is reported but does not fail the run.
+    # It drives the real app on an iPad simulator in portrait and landscape and keeps screenshots.
+    name: UI tour on an iPad simulator (portrait and landscape)
+    runs-on: macos-15
+    timeout-minutes: 45
+    continue-on-error: true
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run UI tests
+        run: |
+          SIMULATOR_ID="$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          groups = json.load(sys.stdin)["devices"]
+          devices = [d for g in groups.values() for d in g if d.get("isAvailable") and "iPad" in d["name"]]
+          if not devices:
+              raise SystemExit("No available iPad simulator is installed on this runner.")
+          preferred = next((d for d in devices if "iPad Pro (10.5-inch)" in d["name"]), devices[0])
+          print(preferred["udid"])
+          ')"
+          echo "UI testing with iPad simulator $SIMULATOR_ID"
+          xcodebuild test \
+            -project MandarinTutor.xcodeproj \
+            -scheme MandarinTutorUI \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+            -derivedDataPath "$RUNNER_TEMP/UI-DerivedData" \
+            -resultBundlePath "$RUNNER_TEMP/MandarinTutorUI.xcresult" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO
+
+      - name: Export screenshots from the result bundle
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/ui-screenshots"
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/MandarinTutorUI.xcresult" --output-path "$RUNNER_TEMP/ui-screenshots" || true
+          ls "$RUNNER_TEMP/ui-screenshots" | head -50
+
+      - name: Upload UI test results and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mandarin-tutor-ui-tests-${{ github.run_number }}
+          path: |
+            ${{ runner.temp }}/MandarinTutorUI.xcresult
+            ${{ runner.temp }}/ui-screenshots
+          if-no-files-found: ignore

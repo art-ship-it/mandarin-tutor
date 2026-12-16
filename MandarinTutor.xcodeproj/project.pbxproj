@@ -62,6 +62,7 @@
 		A258F8C371767DAC8E1773FF /* AIProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = B258F8C371767DAC8E1773FF /* AIProvider.swift */; };
 		A9101F2FF95A31F98E136FBE /* AIProviderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9101F2FF95A31F98E136FBE /* AIProviderTests.swift */; };
 		A77736D461781735CDB8A837 /* AIStatusViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B77736D461781735CDB8A837 /* AIStatusViews.swift */; };
+		A2000000000000000000000A /* ScreenTourTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2000000000000000000000A /* ScreenTourTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -122,17 +123,20 @@
 		B258F8C371767DAC8E1773FF /* AIProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AIProvider.swift"; sourceTree = "<group>"; };
 		B9101F2FF95A31F98E136FBE /* AIProviderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AIProviderTests.swift"; sourceTree = "<group>"; };
 		B77736D461781735CDB8A837 /* AIStatusViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AIStatusViews.swift"; sourceTree = "<group>"; };
+		B2000000000000000000000A /* ScreenTourTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenTourTests.swift; sourceTree = "<group>"; };
+		B20000000000000000000010 /* MandarinTutorUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MandarinTutorUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		C10000000000000000000001 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (A1000000000000000000000A, A1000000000000000000000B, A1000000000000000000000D, A10000000000000000000015, A10000000000000000000017, A10000000000000000000018, A10000000000000000000020, A10000000000000000000021, A10000000000000000000023, A1000000000000000000002B,); runOnlyForDeploymentPostprocessing = 0; };
 		C10000000000000000000002 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (A1000000000000000000000C, A10000000000000000000024,); runOnlyForDeploymentPostprocessing = 0; };
+		C20000000000000000000003 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
 		D10000000000000000000001 = {
 			isa = PBXGroup;
-			children = (D10000000000000000000002 /* MandarinTutor */, D10000000000000000000003 /* MandarinTutorTests */, D10000000000000000000004 /* Frameworks */, D10000000000000000000005 /* Products */,);
+			children = (D10000000000000000000002 /* MandarinTutor */, D10000000000000000000003 /* MandarinTutorTests */, D20000000000000000000008 /* MandarinTutorUITests */, D10000000000000000000004 /* Frameworks */, D10000000000000000000005 /* Products */,);
 			sourceTree = "<group>";
 		};
 		D10000000000000000000002 /* MandarinTutor */ = {
@@ -148,9 +152,15 @@
 			sourceTree = "<group>";
 		};
 		D10000000000000000000004 /* Frameworks */ = {isa = PBXGroup; children = (F10000000000000000000001, F10000000000000000000002, F10000000000000000000003, F10000000000000000000004, F10000000000000000000005, F10000000000000000000006, F10000000000000000000007, F10000000000000000000008, F10000000000000000000009, F1000000000000000000000A, F1000000000000000000000B, F1000000000000000000000C,); name = Frameworks; sourceTree = "<group>"; };
-		D10000000000000000000005 /* Products */ = {isa = PBXGroup; children = (B1000000000000000000000F, B10000000000000000000010,); name = Products; sourceTree = "<group>"; };
+		D10000000000000000000005 /* Products */ = {isa = PBXGroup; children = (B1000000000000000000000F, B10000000000000000000010, B20000000000000000000010,); name = Products; sourceTree = "<group>"; };
 		D10000000000000000000006 /* Stroke-order data */ = {isa = PBXGroup; children = (B10000000000000000000018, B10000000000000000000019, B10000000000000000000020, B10000000000000000000021,); path = Resources/StrokeOrder; sourceTree = "<group>"; };
 		D10000000000000000000007 /* Dictionary data */ = {isa = PBXGroup; children = ( B7C506B893AD522C7FD109C4, BB72FA32732A61F828F8C5B5,); path = Resources/Dictionary; sourceTree = "<group>"; };
+		D20000000000000000000008 /* MandarinTutorUITests */ = {
+			isa = PBXGroup;
+			children = (B2000000000000000000000A,);
+			path = MandarinTutorUITests;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -176,12 +186,23 @@
 			productReference = B10000000000000000000010;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		E20000000000000000000003 /* MandarinTutorUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = G20000000000000000000004;
+			buildPhases = (H20000000000000000000003, C20000000000000000000003,);
+			buildRules = ();
+			dependencies = (J20000000000000000000002,);
+			name = MandarinTutorUITests;
+			productName = MandarinTutorUITests;
+			productReference = B20000000000000000000010;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
 		K10000000000000000000001 /* Project object */ = {
 			isa = PBXProject;
-			attributes = {BuildIndependentTargetsInParallel = 1; LastUpgradeCheck = 2700; };
+			attributes = {BuildIndependentTargetsInParallel = 1; LastUpgradeCheck = 2700; TargetAttributes = {E20000000000000000000003 = {TestTargetID = E10000000000000000000001; }; }; };
 			buildConfigurationList = G10000000000000000000003;
 			compatibilityVersion = "Xcode 14.0";
 			developmentRegion = en;
@@ -191,21 +212,24 @@
 			productRefGroup = D10000000000000000000005;
 			projectDirPath = "";
 			projectRoot = "";
-			targets = (E10000000000000000000001, E10000000000000000000002,);
+			targets = (E10000000000000000000001, E10000000000000000000002, E20000000000000000000003,);
 		};
 /* End PBXProject section */
 
 /* Begin PBXTargetDependency section */
 		J10000000000000000000001 /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = E10000000000000000000001; targetProxy = L10000000000000000000001; };
+		J20000000000000000000002 /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = E10000000000000000000001; targetProxy = L20000000000000000000002; };
 /* End PBXTargetDependency section */
 
 /* Begin PBXContainerItemProxy section */
 		L10000000000000000000001 /* PBXContainerItemProxy */ = {isa = PBXContainerItemProxy; containerPortal = K10000000000000000000001; proxyType = 1; remoteGlobalIDString = E10000000000000000000001; remoteInfo = MandarinTutor; };
+		L20000000000000000000002 /* PBXContainerItemProxy */ = {isa = PBXContainerItemProxy; containerPortal = K10000000000000000000001; proxyType = 1; remoteGlobalIDString = E10000000000000000000001; remoteInfo = MandarinTutor; };
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXSourcesBuildPhase section */
 		H10000000000000000000001 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000001, A10000000000000000000002, A10000000000000000000003, A10000000000000000000004, A10000000000000000000005, A10000000000000000000006, A10000000000000000000007, A10000000000000000000008, A1000000000000000000000E, A1000000000000000000000F, A10000000000000000000010, A10000000000000000000011, A10000000000000000000012, A10000000000000000000013, A10000000000000000000014, A10000000000000000000016, A10000000000000000000019, A10000000000000000000022, A10000000000000000000025, A10000000000000000000026, A92146B0D0A7B37C46611EB8, A2A6A0085509D99FA3E6E0F2, A3190FE5ECF5AB670E6DED1A, A4E6420F4DC8A215FAEF07CB, A9DC8A22E7A6DBD04FB4B4AA, A221324C0C0B1162ED303C21, A853AC9FEB49681484B52318, AC49E4FA462B00BB03EB489D, AD90B4D20B5AB10705466E21, A409B5B338FB11006810E466, A258F8C371767DAC8E1773FF, A77736D461781735CDB8A837,); runOnlyForDeploymentPostprocessing = 0; };
 		H10000000000000000000002 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A10000000000000000000009, A1511A8B5F516223BB83A68E, ACB9626F4A48686311EB163C, A9101F2FF95A31F98E136FBE,); runOnlyForDeploymentPostprocessing = 0; };
+		H20000000000000000000003 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A2000000000000000000000A,); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXResourcesBuildPhase section */
@@ -220,12 +244,15 @@
 		M10000000000000000000004 /* Tests Release */ = {isa = XCBuildConfiguration; buildSettings = {ARCHS = arm64; BUNDLE_LOADER = "$(TEST_HOST)"; CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = YES; IPHONEOS_DEPLOYMENT_TARGET = 17.0; PRODUCT_BUNDLE_IDENTIFIER = "art.shipit.MandarinTutorTests"; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 2; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/MandarinTutor.app/MandarinTutor"; }; name = Release; };
 		M10000000000000000000005 /* Project Debug */ = {isa = XCBuildConfiguration; buildSettings = {ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_MODULES = YES; CLANG_ENABLE_OBJC_ARC = YES; IPHONEOS_DEPLOYMENT_TARGET = 17.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; }; name = Debug; };
 		M10000000000000000000006 /* Project Release */ = {isa = XCBuildConfiguration; buildSettings = {ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_MODULES = YES; CLANG_ENABLE_OBJC_ARC = YES; IPHONEOS_DEPLOYMENT_TARGET = 17.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; }; name = Release; };
+		M20000000000000000000007 /* UITests Debug */ = {isa = XCBuildConfiguration; buildSettings = {ARCHS = arm64; CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = YES; IPHONEOS_DEPLOYMENT_TARGET = 17.0; PRODUCT_BUNDLE_IDENTIFIER = "art.shipit.MandarinTutorUITests"; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 2; TEST_TARGET_NAME = MandarinTutor;}; name = Debug; };
+		M20000000000000000000008 /* UITests Release */ = {isa = XCBuildConfiguration; buildSettings = {ARCHS = arm64; CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = YES; IPHONEOS_DEPLOYMENT_TARGET = 17.0; PRODUCT_BUNDLE_IDENTIFIER = "art.shipit.MandarinTutorUITests"; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 2; TEST_TARGET_NAME = MandarinTutor;}; name = Release; };
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
 		G10000000000000000000001 /* App configurations */ = {isa = XCConfigurationList; buildConfigurations = (M10000000000000000000001, M10000000000000000000002,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 		G10000000000000000000002 /* Test configurations */ = {isa = XCConfigurationList; buildConfigurations = (M10000000000000000000003, M10000000000000000000004,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 		G10000000000000000000003 /* Project configurations */ = {isa = XCConfigurationList; buildConfigurations = (M10000000000000000000005, M10000000000000000000006,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		G20000000000000000000004 /* UI test configurations */ = {isa = XCConfigurationList; buildConfigurations = (M20000000000000000000007, M20000000000000000000008,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 /* End XCConfigurationList section */
 	};
 	rootObject = K10000000000000000000001;
