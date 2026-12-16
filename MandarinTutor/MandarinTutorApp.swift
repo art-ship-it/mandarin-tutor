@@ -1,6 +1,7 @@
 import SwiftUI
 
 /// The result of opening the learner database at launch.
+@MainActor
 enum AppLaunch {
     case ready(AccountRepository)
     case failed(String)
@@ -22,8 +23,12 @@ enum AppLaunch {
 
 @main
 struct MandarinTutorApp: App {
-    private let launch = AppLaunch.start()
+    private let launch: AppLaunch
     @StateObject private var sessions = AccountSessionCoordinator()
+
+    init() {
+        launch = AppLaunch.start()
+    }
 
     var body: some Scene {
         WindowGroup {
