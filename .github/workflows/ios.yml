@@ -13,6 +13,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  packaging-tests:
+    name: Rootless packaging tests with dpkg
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run packaging tests (as root so dpkg can run the real maintainer scripts)
+        run: sudo python3 -m unittest discover -s packaging/rootless/tests -v
+
   build-test-ipa:
     name: Test and export unsigned iPad IPA
     runs-on: macos-15
@@ -91,6 +100,25 @@ jobs:
           scripts/package-unsigned-ipa.sh \
             "$RUNNER_TEMP/MandarinTutor.xcarchive/Products/Applications/MandarinTutor.app" \
             "$RUNNER_TEMP/MandarinTutor-unsigned.ipa"
+
+      - name: Install packaging tools
+        run: brew install ldid dpkg
+
+      - name: Build and validate the rootless Sileo package (nothing is published)
+        run: |
+          packaging/rootless/ci-check.sh \
+            "$RUNNER_TEMP/MandarinTutor.xcarchive/Products/Applications/MandarinTutor.app" \
+            "$RUNNER_TEMP/rootless"
+
+      - name: Upload rootless package and repository preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: mandarin-tutor-rootless-package-${{ github.run_number }}
+          path: |
+            ${{ runner.temp }}/rootless/debs/*.deb
+            ${{ runner.temp }}/rootless/repo
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Upload unsigned IPA
         uses: actions/upload-artifact@v4

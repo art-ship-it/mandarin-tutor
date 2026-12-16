@@ -32,6 +32,13 @@ final class PersistenceController {
                 try FileManager.default.createDirectory(at: storeDirectory, withIntermediateDirectories: true)
                 persistentStoreURL = storeDirectory.appendingPathComponent("Accounts.sqlite")
             }
+            // Keep a copy first when the app version changed since the last launch, because
+            // opening the store may migrate it to the new data model.
+            // A failed copy (for example a full disk) must not stop the app opening.
+            _ = try? StoreSnapshotManager(
+                storeURL: persistentStoreURL,
+                currentVersion: StoreSnapshotManager.versionString()
+            ).snapshotIfAppVersionChanged()
             try coordinator.addPersistentStore(
                 ofType: NSSQLiteStoreType,
                 configurationName: nil,

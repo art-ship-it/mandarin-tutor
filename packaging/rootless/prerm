@@ -1,0 +1,14 @@
+#!/var/jb/bin/sh
+# Takes the icon away when the package is removed. An update does not unregister the app.
+set -e
+PATH=/var/jb/usr/bin:/var/jb/bin:/var/jb/usr/sbin:/var/jb/sbin:$PATH
+APP=/var/jb/Applications/MandarinTutor.app
+
+case "$1" in
+    remove)
+        if command -v uicache >/dev/null 2>&1; then
+            uicache -u "$APP" || true
+        fi
+        ;;
+esac
+exit 0

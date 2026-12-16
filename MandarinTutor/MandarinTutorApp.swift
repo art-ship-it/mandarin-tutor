@@ -1,11 +1,11 @@
 import SwiftUI
 
-@main
-struct MandarinTutorApp: App {
-    @StateObject private var accounts: AccountRepository
-    @StateObject private var sessions = AccountSessionCoordinator()
+/// The result of opening the learner database at launch.
+enum AppLaunch {
+    case ready(AccountRepository)
+    case failed(String)
 
-    init() {
+    static func start() -> AppLaunch {
         do {
             var inMemory = false
             #if DEBUG
@@ -13,16 +13,57 @@ struct MandarinTutorApp: App {
             inMemory = ProcessInfo.processInfo.arguments.contains("-uiTesting")
             #endif
             let persistence = try PersistenceController(inMemory: inMemory)
-            _accounts = StateObject(wrappedValue: AccountRepository(context: persistence.viewContext))
+            return .ready(AccountRepository(context: persistence.viewContext))
         } catch {
-            fatalError("Unable to initialize the local account store: \(error.localizedDescription)")
+            return .failed(error.localizedDescription)
         }
     }
+}
+
+@main
+struct MandarinTutorApp: App {
+    private let launch = AppLaunch.start()
+    @StateObject private var sessions = AccountSessionCoordinator()
 
     var body: some Scene {
         WindowGroup {
-            AccountHomeView(accounts: accounts, sessions: sessions)
-                .preferredColorScheme(.light)
+            Group {
+                switch launch {
+                case .ready(let accounts):
+                    AccountHomeView(accounts: accounts, sessions: sessions)
+                case .failed(let message):
+                    StoreUnavailableView(message: message)
+                }
+            }
+            .preferredColorScheme(.light)
         }
+    }
+}
+
+/// Shown instead of the app when the learner database cannot be opened.
+/// The data is never deleted or replaced from here.
+struct StoreUnavailableView: View {
+    let message: String
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "externaldrive.badge.exclamationmark")
+                .font(.system(size: 56))
+                .foregroundStyle(.orange)
+            Text("Your learning data could not be opened")
+                .font(.title2.bold())
+                .multilineTextAlignment(.center)
+            Text("Nothing has been deleted or changed. This usually happens when an older version of Mandarin Tutor is installed over data saved by a newer one. Install the latest version from Sileo, then open the app again.")
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 520)
+            Text(message)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 520)
+                .textSelection(.enabled)
+        }
+        .padding(32)
+        .accessibilityIdentifier("store-unavailable")
     }
 }

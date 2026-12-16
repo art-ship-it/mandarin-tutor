@@ -1,0 +1,92 @@
+name: Publish Sileo repository
+
+# NOT RUN AUTOMATICALLY. Publishing makes the package downloadable by anyone, so it needs the
+# owner's explicit approval. Three things must all be true before anything is published:
+#   1. This workflow exists on the default branch (GitHub only lets dispatch run it there).
+#   2. The repository's Pages source is set to "GitHub Actions" (Settings -> Pages), by the owner.
+#   3. The owner starts it and types PUBLISH in the confirmation box.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type PUBLISH to confirm the owner approved publishing the Sileo repository"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sileo-repository
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build repository
+    if: inputs.confirm == 'PUBLISH'
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      BASE_URL: https://art-ship-it.github.io/mandarin-tutor/
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Archive the app
+        run: |
+          xcodebuild archive \
+            -project MandarinTutor.xcodeproj -scheme MandarinTutor -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/MandarinTutor.xcarchive" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=
+
+      - name: Install packaging tools
+        run: brew install ldid dpkg
+
+      - name: Build the package
+        run: |
+          mkdir -p "$RUNNER_TEMP/debs"
+          packaging/rootless/build-deb.sh \
+            "$RUNNER_TEMP/MandarinTutor.xcarchive/Products/Applications/MandarinTutor.app" \
+            "$RUNNER_TEMP/new" > "$RUNNER_TEMP/new-deb-path.txt"
+
+      - name: Keep every version already published
+        run: python3 packaging/rootless/rootless_tools.py fetch-previous --base-url "$BASE_URL" --dest "$RUNNER_TEMP/debs"
+
+      - name: Refuse a version that is not newer than the published ones
+        run: |
+          if [ -f "$RUNNER_TEMP/debs/$(basename "$(cat "$RUNNER_TEMP/new-deb-path.txt")")" ]; then
+            echo "This exact version is already published. Raise CURRENT_PROJECT_VERSION." >&2; exit 1
+          fi
+          if ls "$RUNNER_TEMP"/debs/*.deb >/dev/null 2>&1; then
+            first="$(ls "$RUNNER_TEMP"/debs/*.deb | head -1)"
+            python3 packaging/rootless/rootless_tools.py build-repo --debs "$RUNNER_TEMP/debs" --out "$RUNNER_TEMP/previous" --base-url "$BASE_URL"
+            python3 packaging/rootless/rootless_tools.py check-upgrade \
+              --new "$(cat "$RUNNER_TEMP/new-deb-path.txt")" --packages "$RUNNER_TEMP/previous/Packages"
+          fi
+
+      - name: Build and validate the repository
+        run: |
+          cp "$(cat "$RUNNER_TEMP/new-deb-path.txt")" "$RUNNER_TEMP/debs/"
+          python3 packaging/rootless/rootless_tools.py build-repo --debs "$RUNNER_TEMP/debs" --out "$RUNNER_TEMP/site" --base-url "$BASE_URL"
+          python3 packaging/rootless/rootless_tools.py validate-repo "$RUNNER_TEMP/site" --base-url "$BASE_URL" --ldid ldid --require-signature
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ runner.temp }}/site
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
