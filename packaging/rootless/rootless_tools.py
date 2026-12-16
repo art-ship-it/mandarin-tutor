@@ -165,6 +165,66 @@ CSSLOT_ENTITLEMENTS = 5
 HASH_TYPES = {1: "sha1", 2: "sha256", 3: "sha256", 4: "sha384"}
 
 
+def _der_tlv(data: bytes, pos: int) -> tuple[int, bytes, int]:
+    tag = data[pos]
+    length = data[pos + 1]
+    pos += 2
+    if length & 0x80:
+        count = length & 0x7F
+        length = int.from_bytes(data[pos:pos + count], "big")
+        pos += count
+    if pos + length > len(data):
+        raise ValueError("DER length runs past the end of the blob")
+    return tag, data[pos:pos + length], pos + length
+
+
+def _der_items(content: bytes) -> list[tuple[int, bytes]]:
+    items, pos = [], 0
+    while pos < len(content):
+        tag, body, pos = _der_tlv(content, pos)
+        items.append((tag, body))
+    return items
+
+
+def _der_value(tag: int, body: bytes):
+    if tag == 0x0C:
+        return body.decode("utf-8")
+    if tag == 0x01:
+        return body != b"\0"
+    if tag == 0x02:
+        return int.from_bytes(body, "big", signed=True)
+    if tag == 0x30:
+        return [_der_value(t, b) for t, b in _der_items(body)]
+    if tag in (0x31, 0xB0):
+        return _der_dict(body)
+    raise ValueError(f"unsupported DER tag {tag:#x}")
+
+
+def _der_dict(body: bytes) -> dict:
+    result = {}
+    for tag, pair in _der_items(body):
+        if tag != 0x30:
+            raise ValueError("expected a key/value sequence")
+        (key_tag, key), (value_tag, value) = _der_items(pair)
+        result[_der_value(key_tag, key)] = _der_value(value_tag, value)
+    return result
+
+
+def decode_der_entitlements(payload: bytes) -> dict:
+    """Decodes an embedded DER entitlements blob: Apple's form (APPLICATION 16 { version, dictionary })
+    or the plain SET-of-pairs form some ldid builds write."""
+    tag, body, end = _der_tlv(payload, 0)
+    if end != len(payload):
+        raise ValueError("trailing bytes after the DER entitlements")
+    if tag == 0x70:
+        parts = _der_items(body)
+        if len(parts) != 2 or parts[0][0] != 0x02:
+            raise ValueError("unexpected DER entitlements layout")
+        return _der_value(*parts[1])
+    return _der_value(tag, body)
+
+
+
 def read_embedded_signature(data: bytes) -> tuple[dict | None, list[str]]:
     """Reads the code signature out of a thin 64-bit Mach-O file without trusting any signing tool.
 
@@ -217,6 +277,27 @@ def read_embedded_signature(data: bytes) -> tuple[dict | None, list[str]]:
         start = hash_offset - CSSLOT_ENTITLEMENTS * hash_size
         if directory[start:start + hash_size] != digest(entitlement_blob):
             problems.append("the CodeDirectory does not hash the entitlements blob (they are not sealed by the signature)")
+    der_blob = slots.get(7)
+    if der_blob is None or struct.unpack(">I", der_blob[:4])[0] != 0xFADE7172:
+        problems.append("the signature carries no DER entitlements blob (iOS 15 and later read those)")
+    else:
+        if special >= 7:
+            start = hash_offset - 7 * hash_size
+            if directory[start:start + hash_size] != digest(der_blob):
+                problems.append("the CodeDirectory does not hash the DER entitlements blob")
+        else:
+            problems.append("the CodeDirectory has no DER entitlements slot")
+        try:
+            der_entitlements = plist_to_python(decode_der_entitlements(der_blob[8:]))
+        except Exception as error:
+            problems.append(f"the DER entitlements cannot be decoded: {error}")
+        else:
+            try:
+                xml_entitlements = plist_to_python(plistlib.loads(entitlement_blob[8:]))
+            except Exception:
+                xml_entitlements = None  # reported below as an unreadable entitlements blob
+            if xml_entitlements is not None and der_entitlements != xml_entitlements:
+                problems.append(f"the DER entitlements {der_entitlements} differ from the XML entitlements")
     if code_limit > sig_off:
         problems.append("the CodeDirectory claims to cover more than the file holds")
     page = 1 << page_log if page_log else code_limit or 1

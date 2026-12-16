@@ -88,6 +88,37 @@ class SignatureTests(unittest.TestCase):
         self.assertEqual(problems, [])
         self.assertNotEqual(entitlements, rt.EXPECTED_ENTITLEMENTS)
 
+    # DER blobs copied from a real CI run on macOS: what Homebrew's ldid wrote for the archived app,
+    # and what Apple's codesign wrote for the same entitlements.
+    LDID_DER = bytes.fromhex(
+        "316a30320c166170706c69636174696f6e2d6964656e7469666965720c186172742e7368697069742e4d616e646172696e5475746f72"
+        "30340c166b6579636861696e2d6163636573732d67726f757073301a0c186172742e7368697069742e4d616e646172696e5475746f72")
+    APPLE_DER = bytes.fromhex(
+        "706f020101b06a30320c166170706c69636174696f6e2d6964656e7469666965720c186172742e7368697069742e4d616e646172696e5475746f72"
+        "30340c166b6579636861696e2d6163636573732d67726f757073301a0c186172742e7368697069742e4d616e646172696e5475746f72")
+
+    def test_real_der_blobs_decode_to_the_pinned_entitlements(self):
+        for blob in (self.LDID_DER, self.APPLE_DER):
+            self.assertEqual(rt.decode_der_entitlements(blob), rt.EXPECTED_ENTITLEMENTS)
+
+    def test_fixture_der_matches_the_real_bytes(self):
+        self.assertEqual(macho_fixture.der_entitlements(rt.EXPECTED_ENTITLEMENTS), self.APPLE_DER)
+        self.assertEqual(macho_fixture.der_entitlements(rt.EXPECTED_ENTITLEMENTS, apple_form=False), self.LDID_DER)
+
+    def test_both_der_forms_are_accepted_when_they_match(self):
+        for apple in (True, False):
+            entitlements, problems = rt.read_embedded_signature(macho_fixture.sign(self.exe(), self.ENTS, apple_der=apple))
+            self.assertEqual((entitlements, problems), (rt.EXPECTED_ENTITLEMENTS, []))
+
+    def test_der_that_disagrees_with_the_xml_is_rejected(self):
+        other = macho_fixture.der_entitlements({**rt.EXPECTED_ENTITLEMENTS, "platform-application": True})
+        _, problems = rt.read_embedded_signature(macho_fixture.sign(self.exe(), self.ENTS, der_override=other))
+        self.assertTrue(any("DER entitlements" in p and "differ" in p for p in problems), problems)
+
+    def test_garbage_der_is_rejected(self):
+        _, problems = rt.read_embedded_signature(macho_fixture.sign(self.exe(), self.ENTS, der_override=b"\x31\x7f"))
+        self.assertTrue(any("cannot be decoded" in p for p in problems), problems)
+
     def test_resigning_replaces_the_old_signature(self):
         once = macho_fixture.sign(self.exe(), plistlib.dumps({"application-identifier": rt.BUNDLE_ID}))
         twice = macho_fixture.sign(once, self.ENTS)
