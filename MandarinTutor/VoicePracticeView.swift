@@ -72,7 +72,8 @@ struct VoicePracticeView: View {
     @AppStorage private var readsEnglish: Bool
 
     private let keyStore = OpenRouterKeyStore()
-    private let tutor = OpenRouterTutor()
+    private let gateway = AIGateway()
+    @StateObject private var monitor = AIPauseMonitor()
     private let maximumMessageLength = 1_000
 
     init(
@@ -189,6 +190,13 @@ struct VoicePracticeView: View {
                             }
                             .buttonStyle(.plain)
                         }
+                        if let paused = monitor.failure {
+                            AIPauseNotice(
+                                failure: paused,
+                                onCheckAgain: { monitor.checkAgain(accountID: accountID, model: currentModel) },
+                                onOpenSettings: { isShowingSettings = true }
+                            )
+                        }
                         if let message = speech.errorMessage ?? errorMessage {
                             Text(message)
                                 .font(TutorType.caption)
@@ -284,6 +292,7 @@ struct VoicePracticeView: View {
                     .accessibilityLabel("AI settings")
                 }
             }
+            .watchesAIAvailability(monitor, accounts: accounts, accountID: accountID)
             .sheet(isPresented: $isShowingSettings) {
                 AISettingsView(accounts: accounts, learning: learning, accountID: accountID)
                     .presentationDetents([.medium, .large])
@@ -391,6 +400,10 @@ struct VoicePracticeView: View {
         )
     }
 
+    private var currentModel: String {
+        accounts.accounts.first(where: { $0.id == accountID })?.aiModel ?? ""
+    }
+
     private func sendTranscript() {
         let text = speech.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
@@ -454,6 +467,11 @@ struct VoicePracticeView: View {
                 isShowingSettings = true
                 return nil
             }
+            if let paused = gateway.activePause(accountID: accountID, model: account.aiModel, apiKey: apiKey) {
+                errorMessage = "Message not sent: \(paused.kind == .insufficientCredits ? "the AI tutor is paused because credits ran out" : "the AI tutor is paused"). Your text is kept; see the notice above."
+                monitor.refresh(accountID: accountID, model: account.aiModel)
+                return nil
+            }
             errorMessage = nil
             return PreparedRequest(
                 scope: scope,
@@ -489,13 +507,16 @@ struct VoicePracticeView: View {
         isSending = true
         let task = Task { @MainActor in
             do {
-                let response = try await tutor.reply(
-                    to: prompt,
+                let response = try await gateway.reply(
+                    accountID: accountID,
                     apiKey: request.apiKey,
-                    model: request.model,
-                    temperature: request.temperature,
-                    maxTokens: request.maxTokens,
-                    tutorContext: request.tutorContext
+                    request: AIReplyRequest(
+                        conversation: prompt,
+                        model: request.model,
+                        temperature: request.temperature,
+                        maxTokens: request.maxTokens,
+                        tutorContext: request.tutorContext
+                    )
                 )
                 guard !Task.isCancelled, sessions.activeScope == scope else { return }
                 let reply = TutorReply.parse(response)

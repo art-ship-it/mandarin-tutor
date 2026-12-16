@@ -598,11 +598,11 @@ final class AccountIsolationTests: XCTestCase {
     }
 
     func testOpenRouterErrorsExplainRateLimitsAndProviderAvailability() {
-        let rateLimitMessage = TutorServiceError.providerRejected(statusCode: 429).localizedDescription
-        let missingModelMessage = TutorServiceError.providerRejected(statusCode: 404).localizedDescription
-        let providerMessage = TutorServiceError.providerRejected(statusCode: 503).localizedDescription
+        let rateLimitMessage = OpenRouterErrorClassifier.classify(statusCode: 429, body: Data(), model: "test/model").localizedDescription
+        let missingModelMessage = OpenRouterErrorClassifier.classify(statusCode: 404, body: Data(), model: "test/model").localizedDescription
+        let providerMessage = OpenRouterErrorClassifier.classify(statusCode: 503, body: Data(), model: "test/model").localizedDescription
 
-        XCTAssertTrue(rateLimitMessage.localizedCaseInsensitiveContains("rate limits"))
+        XCTAssertTrue(rateLimitMessage.localizedCaseInsensitiveContains("limiting requests"))
         XCTAssertTrue(rateLimitMessage.contains("429"))
         XCTAssertTrue(missingModelMessage.localizedCaseInsensitiveContains("model"))
         XCTAssertTrue(missingModelMessage.contains("404"))
@@ -630,11 +630,8 @@ final class AccountIsolationTests: XCTestCase {
                     tutorContext: "Beginner"
                 )
                 XCTFail("Expected HTTP \(statusCode) to be rejected")
-            } catch let error as TutorServiceError {
-                guard case .providerRejected(let actualStatus) = error else {
-                    return XCTFail("Unexpected tutor error: \(error)")
-                }
-                XCTAssertEqual(actualStatus, statusCode)
+            } catch let failure as AIFailure {
+                XCTAssertEqual(failure.statusCode, statusCode)
             }
         }
 

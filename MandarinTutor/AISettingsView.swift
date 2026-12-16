@@ -12,7 +12,12 @@ struct AISettingsView: View {
     @State private var hasSavedKey = false
     @State private var modelID = "openai/gpt-4o-mini"
     @State private var modelSearch = ""
-    @State private var availableModels: [OpenRouterAvailableModel] = []
+    @State private var availableModels: [AIModelInfo] = []
+    @State private var freeModelsOnly = false
+    @State private var availability = AIAvailabilityRecord()
+    @State private var usage: AIUsageSummary?
+    @State private var usageMessage: String?
+    @State private var isLoadingUsage = false
     @State private var temperature = 0.6
     @State private var maxTokens = 512
     @State private var learningLevel = "Beginner"
@@ -35,8 +40,7 @@ struct AISettingsView: View {
     @State private var errorMessage: String?
 
     private let keyStore = OpenRouterKeyStore()
-    private let modelCatalog = OpenRouterModelCatalog()
-    private let tutor = OpenRouterTutor()
+    private let gateway = AIGateway()
 
     private var mandarinVoices: [AVSpeechSynthesisVoice] {
         AVSpeechSynthesisVoice.speechVoices()
@@ -44,17 +48,29 @@ struct AISettingsView: View {
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
-    private var filteredModels: [OpenRouterAvailableModel] {
+    private var filteredModels: [AIModelInfo] {
         let query = modelSearch.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return Array(availableModels.prefix(20)) }
-        return Array(availableModels.filter {
+        let pool = freeModelsOnly ? availableModels.filter(\.isFree) : availableModels
+        guard !query.isEmpty else { return Array(pool.prefix(20)) }
+        return Array(pool.filter {
             $0.name.localizedCaseInsensitiveContains(query) || $0.id.localizedCaseInsensitiveContains(query)
         }.prefix(20))
+    }
+
+    private var selectedModelIsFree: Bool {
+        availableModels.first(where: { $0.id == modelID })?.isFree ?? AIAvailabilityStore.isFreeModel(modelID)
+    }
+
+    private var currentPause: AIFailure? {
+        guard let key = try? keyStore.load(for: accountID), !key.isEmpty else { return nil }
+        return gateway.activePause(accountID: accountID, model: modelID, apiKey: key)
     }
 
     var body: some View {
         NavigationStack {
             Form {
+                aiAvailabilitySection
+
                 Section("OpenRouter API key") {
                     SecureField("Paste your API key", text: $apiKey)
                         .textInputAutocapitalization(.never)
@@ -84,18 +100,40 @@ struct AISettingsView: View {
                     TextField("Filter available models", text: $modelSearch)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                    Toggle("Show free models only", isOn: $freeModelsOnly)
                     Button(isLoadingModels ? "Loading models…" : "Refresh model list") {
                         Task { await refreshModels() }
                     }
                     .disabled(isLoadingModels)
+                    Label(
+                        selectedModelIsFree
+                            ? "The selected model is listed as free. Free models have daily request limits."
+                            : "The selected model may use your OpenRouter credits.",
+                        systemImage: selectedModelIsFree ? "gift" : "creditcard"
+                    )
+                    .font(TutorType.caption)
+                    .foregroundStyle(TutorPalette.mutedInk)
+                    Text("Mandarin Tutor never changes your model for you, even when credits run out. You can switch models here at any time without reinstalling the app.")
+                        .font(TutorType.caption)
+                        .foregroundStyle(TutorPalette.mutedInk)
                     ForEach(filteredModels) { model in
                         Button {
                             modelID = model.id
                         } label: {
                             HStack {
                                 VStack(alignment: .leading, spacing: 3) {
-                                    Text(model.name)
-                                        .foregroundStyle(TutorPalette.ink)
+                                    HStack(spacing: 6) {
+                                        Text(model.name)
+                                            .foregroundStyle(TutorPalette.ink)
+                                        if model.isFree {
+                                            Text("FREE")
+                                                .font(.system(size: 10, weight: .bold))
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(TutorPalette.success.opacity(0.18), in: Capsule())
+                                                .foregroundStyle(TutorPalette.success)
+                                        }
+                                    }
                                     Text(model.id)
                                         .font(TutorType.caption)
                                         .foregroundStyle(TutorPalette.mutedInk)
@@ -251,6 +289,10 @@ struct AISettingsView: View {
         .task {
             loadModelSettings()
             refreshKeyStatus()
+            availability = gateway.store.record(for: accountID)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .aiAvailabilityChanged)) { _ in
+            availability = gateway.store.record(for: accountID)
         }
     }
 
@@ -440,9 +482,100 @@ struct AISettingsView: View {
         }
     }
 
+    @ViewBuilder
+    private var aiAvailabilitySection: some View {
+        Section("AI availability and usage") {
+            LabeledContent("Provider", value: AIProviderID.openRouter.displayName)
+            if let pause = hasSavedKey ? currentPause : nil {
+                AIPauseNotice(
+                    failure: pause,
+                    onCheckAgain: {
+                        gateway.clearPause(accountID: accountID)
+                        availability = gateway.store.record(for: accountID)
+                        Task { await loadUsage() }
+                    },
+                    onOpenSettings: nil
+                )
+            } else if hasSavedKey {
+                Label("The tutor is available. Requests are sent to OpenRouter when you chat.", systemImage: "checkmark.circle")
+                    .font(TutorType.caption)
+                    .foregroundStyle(TutorPalette.success)
+            } else {
+                Label("No API key is saved, so AI features are off. Everything else works.", systemImage: "key")
+                    .font(TutorType.caption)
+                    .foregroundStyle(TutorPalette.mutedInk)
+            }
+            LabeledContent("Requests answered", value: "\(availability.counters.requestsSucceeded)")
+            LabeledContent("Requests that failed", value: "\(availability.counters.requestsFailed)")
+            if let last = availability.counters.lastSuccess {
+                LabeledContent("Last reply", value: last.formatted(date: .abbreviated, time: .shortened))
+            }
+            if let last = availability.counters.lastFailure {
+                LabeledContent("Last failure", value: last.formatted(date: .abbreviated, time: .shortened))
+            }
+            if let usage {
+                if let used = usage.creditsUsed {
+                    LabeledContent("Credits used by this key", value: String(format: "%.4f", used))
+                }
+                if let remaining = usage.keyCreditsRemaining {
+                    LabeledContent("Credit limit left on this key", value: String(format: "%.4f", remaining))
+                } else {
+                    Text("This key has no spending cap set, so OpenRouter reports no remaining figure for it. Your account balance is shown at openrouter.ai.")
+                        .font(TutorType.caption)
+                        .foregroundStyle(TutorPalette.mutedInk)
+                }
+                if usage.keyLimitExhausted {
+                    Label("This key’s own credit limit is used up.", systemImage: "exclamationmark.triangle")
+                        .font(TutorType.caption)
+                        .foregroundStyle(TutorPalette.cinnabar)
+                }
+                if let used = usage.freeRequestsUsedToday, let limit = usage.freeRequestsDailyLimit {
+                    LabeledContent("Free-model requests today", value: "\(Int(used)) of \(Int(limit))")
+                }
+            }
+            if let usageMessage {
+                Text(usageMessage)
+                    .font(TutorType.caption)
+                    .foregroundStyle(TutorPalette.mutedInk)
+            }
+            Button(isLoadingUsage ? "Checking…" : "Check usage and availability") {
+                Task { await loadUsage() }
+            }
+            .disabled(isLoadingUsage || !hasSavedKey)
+            Text("Counts cover this profile on this iPad. Checking usage does not use credits.")
+                .font(TutorType.caption)
+                .foregroundStyle(TutorPalette.mutedInk)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Works without AI")
+                    .font(TutorType.caption.weight(.semibold))
+                Text("Profiles and PINs, the offline dictionary, vocabulary and spaced repetition, dictionary and due-word homework with marking, dictation, reading and listening practice, handwriting and stroke order, pronunciation practice, progress, backups and printable worksheets. Saved conversations stay readable.")
+                Text("Needs AI: tutor chat and voice replies, and AI-written homework. No AI model runs on this iPad.")
+            }
+            .font(TutorType.caption)
+            .foregroundStyle(TutorPalette.mutedInk)
+        }
+    }
+
+    private func loadUsage() async {
+        guard let key = try? keyStore.load(for: accountID), !key.isEmpty else { return }
+        isLoadingUsage = true
+        defer { isLoadingUsage = false }
+        do {
+            usage = try await gateway.provider.usage(apiKey: key)
+            usageMessage = nil
+        } catch let failure as AIFailure {
+            usageMessage = failure.userMessage
+        } catch {
+            usageMessage = "Usage could not be read: \(error.localizedDescription)"
+        }
+        availability = gateway.store.record(for: accountID)
+    }
+
     private func saveKey() {
         do {
             try keyStore.save(apiKey, for: accountID)
+            gateway.clearPause(accountID: accountID)
+            availability = gateway.store.record(for: accountID)
             apiKey = ""
             hasSavedKey = true
             notice = "Key saved in Keychain."
@@ -514,7 +647,7 @@ struct AISettingsView: View {
         isLoadingModels = true
         defer { isLoadingModels = false }
         do {
-            availableModels = try await modelCatalog.availableModels()
+            availableModels = try await gateway.provider.availableModels()
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
@@ -528,14 +661,20 @@ struct AISettingsView: View {
             guard let apiKey = try keyStore.load(for: accountID), !apiKey.isEmpty else {
                 throw TutorServiceError.missingAPIKey
             }
-            _ = try await tutor.reply(
-                to: [ChatTurn(role: "user", content: "Reply with OK only.")],
+            // An explicit test is the one deliberate extra attempt after a pause.
+            gateway.clearPause(accountID: accountID)
+            _ = try await gateway.reply(
+                accountID: accountID,
                 apiKey: apiKey,
-                model: modelID,
-                temperature: temperature,
-                maxTokens: min(maxTokens, 64),
-                tutorContext: "Connection check only. No learner history is included."
+                request: AIReplyRequest(
+                    conversation: [ChatTurn(role: "user", content: "Reply with OK only.")],
+                    model: modelID,
+                    temperature: temperature,
+                    maxTokens: min(maxTokens, 64),
+                    tutorContext: "Connection check only. No learner history is included."
+                )
             )
+            availability = gateway.store.record(for: accountID)
             notice = "OpenRouter connection succeeded."
             errorMessage = nil
         } catch {

@@ -622,12 +622,23 @@ struct HomeworkListView: View {
     @State private var errorMessage: String?
 
     private let keyStore = OpenRouterKeyStore()
-    private let tutor = OpenRouterTutor()
+    private let gateway = AIGateway()
+    @StateObject private var monitor = AIPauseMonitor()
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
+                    if let paused = monitor.failure {
+                        AIPauseNotice(
+                            failure: paused,
+                            onCheckAgain: { monitor.checkAgain(accountID: accountID, model: currentModel) },
+                            onOpenSettings: nil
+                        )
+                        Text("Homework from your dictionary and due words below does not need AI. Open AI settings from a tutor chat to change the model or key.")
+                            .font(TutorType.caption)
+                            .foregroundStyle(TutorPalette.mutedInk)
+                    }
                     Text("Create a short review from words that are due for this learner. Assignments and results stay in this profile.")
                         .font(TutorType.caption)
                         .foregroundStyle(TutorPalette.mutedInk)
@@ -740,6 +751,7 @@ struct HomeworkListView: View {
             }
             .scrollContentBackground(.hidden)
             .background(TutorPalette.paper)
+            .watchesAIAvailability(monitor, accounts: accounts, accountID: accountID)
             .navigationTitle("Homework")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -839,6 +851,10 @@ struct HomeworkListView: View {
         }
     }
 
+    private var currentModel: String {
+        accounts.accounts.first(where: { $0.id == accountID })?.aiModel ?? ""
+    }
+
     private func generateAIHomework() async {
         guard let account = accounts.accounts.first(where: { $0.id == accountID }) else {
             errorMessage = AccountError.accountNotFound.localizedDescription
@@ -882,13 +898,16 @@ struct HomeworkListView: View {
 
             Include 3 to 5 multiple-choice questions and give the assignment a title that reflects the requested focus. Use accurate Mandarin, keep each question focused on one skill, and make correctAnswer exactly match one choice. Do not include markdown fences or any text outside the JSON.
             """
-            let response = try await tutor.reply(
-                to: [ChatTurn(role: "user", content: prompt)],
+            let response = try await gateway.reply(
+                accountID: accountID,
                 apiKey: apiKey,
-                model: account.aiModel,
-                temperature: min(account.aiTemperature, 0.4),
-                maxTokens: min(Int(account.aiMaxTokens), 1_600),
-                tutorContext: "Generate an offline-checkable Mandarin assignment using the learner summary and due vocabulary in the prompt. Return only the requested JSON."
+                request: AIReplyRequest(
+                    conversation: [ChatTurn(role: "user", content: prompt)],
+                    model: account.aiModel,
+                    temperature: min(account.aiTemperature, 0.4),
+                    maxTokens: min(Int(account.aiMaxTokens), 1_600),
+                    tutorContext: "Generate an offline-checkable Mandarin assignment using the learner summary and due vocabulary in the prompt. Return only the requested JSON."
+                )
             )
             guard sessions.activeAccountID == accountID else { return }
             let homework = try AIHomeworkParser.parse(response)

@@ -21,7 +21,8 @@ struct TutorConversationView: View {
     @State private var newlyRemembered: [String] = []
 
     private let keyStore = OpenRouterKeyStore()
-    private let tutor = OpenRouterTutor()
+    private let gateway = AIGateway()
+    @StateObject private var monitor = AIPauseMonitor()
     private let maximumMessageLength = 2_000
 
     init(
@@ -52,6 +53,14 @@ struct TutorConversationView: View {
                                 .padding(14)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .background(TutorPalette.paleRed.opacity(0.55), in: RoundedRectangle(cornerRadius: 12))
+
+                            if let paused = monitor.failure {
+                                AIPauseNotice(
+                                    failure: paused,
+                                    onCheckAgain: { monitor.checkAgain(accountID: accountID, model: currentModel) },
+                                    onOpenSettings: { isShowingSettings = true }
+                                )
+                            }
 
                             ForEach(turns.indices, id: \.self) { index in
                                 messageBubble(turns[index])
@@ -140,6 +149,7 @@ struct TutorConversationView: View {
                     .presentationDetents([.large])
                     .presentationDragIndicator(.visible)
             }
+            .watchesAIAvailability(monitor, accounts: accounts, accountID: accountID)
             .sheet(isPresented: $isShowingSettings) {
                 AISettingsView(accounts: accounts, learning: learning, accountID: accountID)
                     .presentationDetents([.medium, .large])
@@ -246,6 +256,10 @@ struct TutorConversationView: View {
         }
     }
 
+    private var currentModel: String {
+        accounts.accounts.first(where: { $0.id == accountID })?.aiModel ?? ""
+    }
+
     private func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
@@ -308,6 +322,11 @@ struct TutorConversationView: View {
                 isShowingSettings = true
                 return nil
             }
+            if let paused = gateway.activePause(accountID: accountID, model: account.aiModel, apiKey: apiKey) {
+                errorMessage = "Message not sent: \(paused.kind == .insufficientCredits ? "the AI tutor is paused because credits ran out" : "the AI tutor is paused"). Your text is kept; see the notice above."
+                monitor.refresh(accountID: accountID, model: account.aiModel)
+                return nil
+            }
             errorMessage = nil
             return PreparedRequest(
                 scope: scope,
@@ -341,13 +360,16 @@ struct TutorConversationView: View {
         isSending = true
         let task = Task { @MainActor in
             do {
-                let response = try await tutor.reply(
-                    to: prompt,
+                let response = try await gateway.reply(
+                    accountID: accountID,
                     apiKey: request.apiKey,
-                    model: request.model,
-                    temperature: request.temperature,
-                    maxTokens: request.maxTokens,
-                    tutorContext: request.tutorContext
+                    request: AIReplyRequest(
+                        conversation: prompt,
+                        model: request.model,
+                        temperature: request.temperature,
+                        maxTokens: request.maxTokens,
+                        tutorContext: request.tutorContext
+                    )
                 )
                 guard !Task.isCancelled, sessions.activeScope == scope else { return }
                 let reply = TutorReply.parse(response)

@@ -9,7 +9,6 @@ struct ChatTurn: Codable, Equatable, Sendable {
 enum TutorServiceError: LocalizedError {
     case missingAPIKey
     case invalidResponse
-    case providerRejected(statusCode: Int)
     case emptyReply
     case keychainFailure(OSStatus)
 
@@ -19,16 +18,6 @@ enum TutorServiceError: LocalizedError {
             return "Add an OpenRouter API key in AI settings to start a conversation."
         case .invalidResponse:
             return "The tutor service returned an unreadable response. Please try again."
-        case .providerRejected(let statusCode) where statusCode == 401 || statusCode == 403:
-            return "OpenRouter rejected the API key or account access (HTTP \(statusCode)). Check the learner’s AI settings and account."
-        case .providerRejected(404):
-            return "The selected OpenRouter model is unavailable (HTTP 404). Choose another model in AI settings."
-        case .providerRejected(429):
-            return "OpenRouter rate limits were reached (HTTP 429). Wait briefly or check the selected model’s limits, then retry."
-        case .providerRejected(let statusCode) where statusCode >= 500:
-            return "OpenRouter is temporarily unavailable (HTTP \(statusCode)). Check the service status and retry."
-        case .providerRejected(let statusCode):
-            return "OpenRouter could not complete that request (HTTP \(statusCode)). Check the API key, model availability, and account balance."
         case .emptyReply:
             return "The tutor did not return a message. Please try again."
         case .keychainFailure(let status):
@@ -121,14 +110,18 @@ struct OpenRouterKeyStore {
     }
 }
 
-struct OpenRouterTutor {
+struct OpenRouterTutor: TutorAIProvider {
     private let endpoint = "https://openrouter.ai/api/v1/chat/completions"
+    private let keyEndpoint = "https://openrouter.ai/api/v1/key"
     private let urlSession: URLSession
+
+    var id: AIProviderID { .openRouter }
 
     init(urlSession: URLSession = .shared) {
         self.urlSession = urlSession
     }
 
+    /// Convenience form used by older call sites and tests.
     func reply(
         to conversation: [ChatTurn],
         apiKey: String,
@@ -137,6 +130,19 @@ struct OpenRouterTutor {
         maxTokens: Int,
         tutorContext: String
     ) async throws -> String {
+        try await reply(
+            AIReplyRequest(
+                conversation: conversation,
+                model: model,
+                temperature: temperature,
+                maxTokens: maxTokens,
+                tutorContext: tutorContext
+            ),
+            apiKey: apiKey
+        )
+    }
+
+    func reply(_ request: AIReplyRequest, apiKey: String) async throws -> String {
         guard let endpointURL = URL(string: endpoint) else {
             throw TutorServiceError.invalidResponse
         }
@@ -149,36 +155,88 @@ struct OpenRouterTutor {
                 \(TutorReply.memoryInstruction)
 
                 Learner summary:
-                \(tutorContext)
+                \(request.tutorContext)
                 """
             )
         ]
-        messages.append(contentsOf: conversation)
+        messages.append(contentsOf: request.conversation)
         let body = CompletionRequest(
-            model: model,
+            model: request.model,
             messages: messages,
-            temperature: temperature,
-            maxTokens: maxTokens
+            temperature: request.temperature,
+            maxTokens: request.maxTokens
         )
-        var request = URLRequest(url: endpointURL)
-        request.httpMethod = "POST"
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(body)
+        var urlRequest = URLRequest(url: endpointURL)
+        urlRequest.httpMethod = "POST"
+        urlRequest.timeoutInterval = 60
+        urlRequest.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        urlRequest.httpBody = try JSONEncoder().encode(body)
 
-        let (data, response) = try await urlSession.data(for: request)
+        let (data, response) = try await urlSession.data(for: urlRequest)
         guard let response = response as? HTTPURLResponse else {
             throw TutorServiceError.invalidResponse
         }
         guard (200..<300).contains(response.statusCode) else {
-            throw TutorServiceError.providerRejected(statusCode: response.statusCode)
+            throw OpenRouterErrorClassifier.classify(
+                statusCode: response.statusCode,
+                body: data,
+                model: request.model,
+                retryAfterHeader: response.value(forHTTPHeaderField: "Retry-After")
+            )
         }
-        let completion = try JSONDecoder().decode(CompletionResponse.self, from: data)
+        guard let completion = try? JSONDecoder().decode(CompletionResponse.self, from: data) else {
+            if OpenRouterErrorClassifier.embeddedError(in: data) != nil {
+                throw OpenRouterErrorClassifier.classify(statusCode: response.statusCode, body: data, model: request.model)
+            }
+            throw TutorServiceError.invalidResponse
+        }
         guard let reply = completion.choices.first?.message.content?.trimmingCharacters(in: .whitespacesAndNewlines),
               !reply.isEmpty else {
             throw TutorServiceError.emptyReply
         }
         return reply
+    }
+
+    func availableModels() async throws -> [AIModelInfo] {
+        try await OpenRouterModelCatalog(urlSession: urlSession).availableModels().map(\.info)
+    }
+
+    /// Reads the key's spending and free-request figures. This call does not use credits.
+    func usage(apiKey: String) async throws -> AIUsageSummary {
+        guard let url = URL(string: keyEndpoint) else { throw TutorServiceError.invalidResponse }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 30
+        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await urlSession.data(for: request)
+        guard let response = response as? HTTPURLResponse else { throw TutorServiceError.invalidResponse }
+        guard (200..<300).contains(response.statusCode) else {
+            throw OpenRouterErrorClassifier.classify(statusCode: response.statusCode, body: data, model: "")
+        }
+        return try Self.parseUsage(data)
+    }
+
+    static func parseUsage(_ data: Data) throws -> AIUsageSummary {
+        guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let fields = root["data"] as? [String: Any] else {
+            throw TutorServiceError.invalidResponse
+        }
+        func number(_ value: Any?) -> Double? {
+            if let number = value as? NSNumber { return number.doubleValue }
+            if let text = value as? String { return Double(text) }
+            return nil
+        }
+        var summary = AIUsageSummary()
+        summary.creditsUsed = number(fields["usage"])
+        summary.keyCreditLimit = number(fields["limit"])
+        summary.keyCreditsRemaining = number(fields["limit_remaining"])
+        summary.hasPurchasedCredits = fields["is_free_tier"] as? Bool
+        if let free = fields["free_model_daily_requests"] as? [String: Any] {
+            summary.freeRequestsUsedToday = number(free["used"])
+            summary.freeRequestsDailyLimit = number(free["limit"])
+            summary.freeRequestsRemainingToday = number(free["remaining"])
+        }
+        return summary
     }
 }
 
@@ -186,11 +244,49 @@ struct OpenRouterAvailableModel: Decodable, Identifiable {
     let id: String
     let name: String
     let contextLength: Int?
+    let promptPrice: Double?
+    let completionPrice: Double?
 
     private enum CodingKeys: String, CodingKey {
         case id
         case name
         case contextLength = "context_length"
+        case pricing
+    }
+
+    private enum PricingKeys: String, CodingKey {
+        case prompt
+        case completion
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = (try? container.decode(String.self, forKey: .name)) ?? id
+        contextLength = try? container.decode(Int.self, forKey: .contextLength)
+        if let pricing = try? container.nestedContainer(keyedBy: PricingKeys.self, forKey: .pricing) {
+            promptPrice = Self.price(in: pricing, key: .prompt)
+            completionPrice = Self.price(in: pricing, key: .completion)
+        } else {
+            promptPrice = nil
+            completionPrice = nil
+        }
+    }
+
+    private static func price(in container: KeyedDecodingContainer<PricingKeys>, key: PricingKeys) -> Double? {
+        if let text = try? container.decode(String.self, forKey: key) { return Double(text) }
+        return try? container.decode(Double.self, forKey: key)
+    }
+
+    /// Free means the ID carries the :free suffix, or both prices are listed as zero.
+    var isFree: Bool {
+        if AIAvailabilityStore.isFreeModel(id) { return true }
+        guard let promptPrice, let completionPrice else { return false }
+        return promptPrice == 0 && completionPrice == 0
+    }
+
+    var info: AIModelInfo {
+        AIModelInfo(id: id, name: name, contextLength: contextLength, isFree: isFree)
     }
 }
 
@@ -207,7 +303,7 @@ struct OpenRouterModelCatalog {
         let (data, response) = try await urlSession.data(from: url)
         guard let response = response as? HTTPURLResponse else { throw TutorServiceError.invalidResponse }
         guard (200..<300).contains(response.statusCode) else {
-            throw TutorServiceError.providerRejected(statusCode: response.statusCode)
+            throw OpenRouterErrorClassifier.classify(statusCode: response.statusCode, body: data, model: "")
         }
         return try JSONDecoder().decode(ModelCatalogResponse.self, from: data).data
             .filter { $0.id.contains("/") }

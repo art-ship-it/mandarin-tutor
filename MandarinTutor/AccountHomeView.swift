@@ -88,6 +88,7 @@ struct AccountHomeView: View {
                     do {
                         sessions.activate(accountID: nil)
                         try OpenRouterKeyStore().delete(for: accountToDelete.id)
+                        AIAvailabilityStore().removeAll(for: accountToDelete.id)
                         try accounts.deleteAccount(accountToDelete.id)
                     } catch {
                         accountsError = error.localizedDescription
