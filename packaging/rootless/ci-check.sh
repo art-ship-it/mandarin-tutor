@@ -32,7 +32,17 @@ file "$REAL_EXE" || true
 python3 "$TOOLS" inspect-signature "$REAL_EXE"
 if command -v codesign >/dev/null 2>&1; then
     # Apple's own tool reads the embedded entitlements; they must equal the pinned set exactly.
-    codesign -d --entitlements :- "$REAL_EXE" 2>/dev/null > "$WORK/codesign-entitlements.plist" || true
+    : > "$WORK/codesign-entitlements.plist"
+    for form in ":-" "- --xml"; do
+        # shellcheck disable=SC2086
+        codesign -d --entitlements $form "$REAL_EXE" > "$WORK/codesign-out.txt" 2> "$WORK/codesign-err.txt" || true
+        echo "-- codesign -d --entitlements $form: stdout $(wc -c < "$WORK/codesign-out.txt") bytes, stderr:"
+        cat "$WORK/codesign-err.txt"
+        if grep -q "<?xml" "$WORK/codesign-out.txt"; then
+            cp "$WORK/codesign-out.txt" "$WORK/codesign-entitlements.plist"
+            break
+        fi
+    done
     python3 "$TOOLS" compare-entitlements "$WORK/codesign-entitlements.plist"
     codesign -vv "$REAL_EXE" 2>&1 || echo "(codesign -vv is informational: ldid signatures are ad hoc and made for iOS)"
 else
