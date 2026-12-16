@@ -23,6 +23,22 @@ echo "== Build the package from the archived app"
 DEB="$("$HERE/build-deb.sh" "$APP" "$WORK/debs")"
 echo "$DEB"
 
+echo "== Independent signature check of the real executable (not ldid reading its own output)"
+rm -rf "$WORK/extracted"
+mkdir -p "$WORK/extracted"
+dpkg-deb -x "$DEB" "$WORK/extracted"
+REAL_EXE="$WORK/extracted/var/jb/Applications/MandarinTutor.app/MandarinTutor"
+file "$REAL_EXE" || true
+python3 "$TOOLS" inspect-signature "$REAL_EXE"
+if command -v codesign >/dev/null 2>&1; then
+    # Apple's own tool reads the embedded entitlements; they must equal the pinned set exactly.
+    codesign -d --entitlements :- "$REAL_EXE" 2>/dev/null > "$WORK/codesign-entitlements.plist" || true
+    python3 "$TOOLS" compare-entitlements "$WORK/codesign-entitlements.plist"
+    codesign -vv "$REAL_EXE" 2>&1 || echo "(codesign -vv is informational: ldid signatures are ad hoc and made for iOS)"
+else
+    echo "codesign is not available on this machine; skipped the second reader."
+fi
+
 echo "== Build a second, later version to check update ordering"
 NEXT_APP="$WORK/next/MandarinTutor.app"
 mkdir -p "$WORK/next"

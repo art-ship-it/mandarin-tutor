@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""Test double for ldid, used by the unit tests on machines without the real tool.
+
+It really signs: -S<file> embeds a structurally valid code signature (CodeDirectory with page hashes,
+entitlements blob sealed by a special slot) into the executable, and -e / -h read it back.
+Pure Python so it behaves identically on Linux and macOS.
+"""
+import hashlib
+import struct
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent))
+import macho_fixture  # noqa: E402
+import rootless_tools  # noqa: E402
+
+entitlements = None
+mode = "sign"
+target = None
+for arg in sys.argv[1:]:
+    if arg.startswith("-S") and len(arg) > 2:
+        entitlements = Path(arg[2:])
+    elif arg == "-e":
+        mode = "ents"
+    elif arg == "-h":
+        mode = "hash"
+    elif arg.startswith("-"):
+        pass
+    else:
+        target = Path(arg)
+if target is None:
+    sys.exit("usage: fake-ldid [-Hsha256] [-S<entitlements>] [-e] [-h] <file>")
+if target.is_dir():
+    target = target / "MandarinTutor"
+data = target.read_bytes()
+if mode == "sign":
+    if entitlements is None:
+        sys.exit("fake-ldid: only signing with -S<entitlements> is supported")
+    target.write_bytes(macho_fixture.sign(data, entitlements.read_bytes()))
+elif mode == "ents":
+    ents, problems = rootless_tools.read_embedded_signature(data)
+    if ents is not None:
+        import plistlib
+        sys.stdout.buffer.write(plistlib.dumps(ents))
+elif mode == "hash":
+    ents, problems = rootless_tools.read_embedded_signature(data)
+    if ents is not None:
+        print("CDHash=" + hashlib.sha256(data[-200:]).hexdigest()[:40])

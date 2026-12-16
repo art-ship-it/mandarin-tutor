@@ -154,6 +154,89 @@ def sha256_of(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+# --------------------------------------------------------------------------- code signature
+
+LC_CODE_SIGNATURE = 0x1D
+CSMAGIC_EMBEDDED_SIGNATURE = 0xFADE0CC0
+CSMAGIC_CODEDIRECTORY = 0xFADE0C02
+CSMAGIC_ENTITLEMENTS = 0xFADE7171
+CSSLOT_CODEDIRECTORY = 0
+CSSLOT_ENTITLEMENTS = 5
+HASH_TYPES = {1: "sha1", 2: "sha256", 3: "sha256", 4: "sha384"}
+
+
+def read_embedded_signature(data: bytes) -> tuple[dict | None, list[str]]:
+    """Reads the code signature out of a thin 64-bit Mach-O file without trusting any signing tool.
+
+    Returns (entitlements, problems). The entitlements are only returned when the embedded
+    CodeDirectory really covers them: its special slot for entitlements must hash the entitlements
+    blob, and every page hash must match the file contents. A binary that merely contains the right
+    text somewhere therefore does not pass.
+    """
+    problems: list[str] = []
+    if data[:4] != b"\xcf\xfa\xed\xfe":
+        return None, ["not a thin little-endian 64-bit Mach-O file"]
+    ncmds, sizeofcmds = struct.unpack("<II", data[16:24])
+    offset, signature = 32, None
+    for _ in range(ncmds):
+        cmd, cmdsize = struct.unpack("<II", data[offset:offset + 8])
+        if cmd == LC_CODE_SIGNATURE:
+            signature = struct.unpack("<II", data[offset + 8:offset + 16])
+            break
+        if cmdsize < 8:
+            return None, ["corrupt load commands"]
+        offset += cmdsize
+    if signature is None:
+        return None, ["no LC_CODE_SIGNATURE load command"]
+    sig_off, sig_size = signature
+    blob = data[sig_off:sig_off + sig_size]
+    if len(blob) < 12 or struct.unpack(">I", blob[:4])[0] != CSMAGIC_EMBEDDED_SIGNATURE:
+        return None, ["the signature data is not an embedded signature SuperBlob"]
+    count = struct.unpack(">I", blob[8:12])[0]
+    slots: dict[int, bytes] = {}
+    index = sorted((struct.unpack(">II", blob[12 + 8 * i:20 + 8 * i]) for i in range(count)), key=lambda e: e[1])
+    for i, (slot_type, slot_off) in enumerate(index):
+        end = index[i + 1][1] if i + 1 < len(index) else len(blob)
+        length = struct.unpack(">I", blob[slot_off + 4:slot_off + 8])[0]
+        slots.setdefault(slot_type, blob[slot_off:slot_off + min(length, end - slot_off)])
+    directory = slots.get(CSSLOT_CODEDIRECTORY)
+    entitlement_blob = slots.get(CSSLOT_ENTITLEMENTS)
+    if directory is None or struct.unpack(">I", directory[:4])[0] != CSMAGIC_CODEDIRECTORY:
+        return None, ["the signature has no CodeDirectory"]
+    if entitlement_blob is None or struct.unpack(">I", entitlement_blob[:4])[0] != CSMAGIC_ENTITLEMENTS:
+        return None, ["the signature carries no entitlements blob"]
+    hash_offset, _ident, special, code_slots, code_limit = struct.unpack(">IIIII", directory[16:36])
+    hash_size, hash_type, _platform, page_log = directory[36], directory[37], directory[38], directory[39]
+    algorithm = HASH_TYPES.get(hash_type)
+    if algorithm is None:
+        return None, [f"unknown CodeDirectory hash type {hash_type}"]
+    digest = lambda chunk: hashlib.new(algorithm, chunk).digest()[:hash_size]
+    if special < CSSLOT_ENTITLEMENTS:
+        problems.append("the CodeDirectory has no entitlements slot")
+    else:
+        start = hash_offset - CSSLOT_ENTITLEMENTS * hash_size
+        if directory[start:start + hash_size] != digest(entitlement_blob):
+            problems.append("the CodeDirectory does not hash the entitlements blob (they are not sealed by the signature)")
+    if code_limit > sig_off:
+        problems.append("the CodeDirectory claims to cover more than the file holds")
+    page = 1 << page_log if page_log else code_limit or 1
+    expected_pages = -(-code_limit // page) if code_limit else 0
+    if code_slots != expected_pages:
+        problems.append(f"the CodeDirectory lists {code_slots} page hashes, expected {expected_pages}")
+    else:
+        for number in range(code_slots):
+            chunk = data[number * page:min((number + 1) * page, code_limit)]
+            recorded = directory[hash_offset + number * hash_size:hash_offset + (number + 1) * hash_size]
+            if recorded != digest(chunk):
+                problems.append(f"page {number} of the executable does not match its signed hash")
+                break
+    try:
+        entitlements = plistlib.loads(entitlement_blob[8:])
+    except Exception as error:
+        return None, problems + [f"the entitlements blob is not a property list: {error}"]
+    return plist_to_python(entitlements), problems
+
+
 # --------------------------------------------------------------------------- dpkg version order
 
 def _order(ch: str) -> int:
@@ -204,8 +287,8 @@ def compare_versions(a: str, b: str) -> int:
 # --------------------------------------------------------------------------- validate-deb
 
 def run_ldid(ldid: str, *args: str) -> str:
-    result = subprocess.run([ldid, *args], capture_output=True, text=True)
-    return result.stdout + result.stderr
+    result = subprocess.run([ldid, *args], capture_output=True)
+    return (result.stdout + result.stderr).decode("utf-8", errors="replace")
 
 
 def validate_deb(path: Path, ldid: str | None = None, require_signature: bool = False,
@@ -336,23 +419,27 @@ def validate_deb(path: Path, ldid: str | None = None, require_signature: bool = 
             shown = run_ldid(ldid, "-e", str(binary))
             start = shown.find("<?xml")
             try:
-                signed = plistlib.loads(shown[start:].encode()) if start >= 0 else None
+                reported = plistlib.loads(shown[start:].encode()) if start >= 0 else None
             except Exception:
-                signed = None
-            if signed is None:
-                errors.append("the executable carries no entitlements: it was not signed with ldid")
-            elif plist_to_python(signed) != EXPECTED_ENTITLEMENTS:
-                errors.append(f"signed entitlements are {plist_to_python(signed)}, expected {EXPECTED_ENTITLEMENTS}")
+                reported = None
+            if reported is None:
+                errors.append("the executable carries no entitlements: it was not signed with ldid "
+                              f"(ldid -e printed: {shown.strip()[:300]!r})")
+            elif plist_to_python(reported) != EXPECTED_ENTITLEMENTS:
+                errors.append(f"ldid reports entitlements {plist_to_python(reported)}, expected {EXPECTED_ENTITLEMENTS}")
             hashes = run_ldid(ldid, "-h", str(binary))
             if "cdhash" not in hashes.lower():
                 errors.append("the executable has no code signature hash")
-    else:
-        text = executable.decode("latin-1")
-        if "<key>keychain-access-groups</key>" not in text:
-            (errors if require_signature else warnings).append(
-                "ldid was not available and no embedded entitlements were found in the executable")
-        else:
-            warnings.append("ldid was not available: embedded entitlements found, signature validity not checked")
+    # Independent of any signing tool: read the signature out of the file itself.
+    embedded, problems = read_embedded_signature(executable)
+    found = [f"embedded signature: {problem}" for problem in problems]
+    if embedded is not None and embedded != EXPECTED_ENTITLEMENTS:
+        found.append(f"embedded signature holds entitlements {embedded}, expected {EXPECTED_ENTITLEMENTS}")
+    if found:
+        # Without a signing tool an unsigned executable is only a warning, unless a signature is required.
+        (errors if (ldid or require_signature) else warnings).extend(found)
+    elif not ldid:
+        warnings.append("ldid was not available: the embedded signature was read directly and its hashes match")
     return errors, warnings
 
 
@@ -613,6 +700,10 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("check-upgrade")
     p.add_argument("--new", type=Path, required=True)
     p.add_argument("--packages", type=Path, required=True)
+    p = sub.add_parser("inspect-signature", help="print and check the code signature embedded in an executable")
+    p.add_argument("executable", type=Path)
+    p = sub.add_parser("compare-entitlements", help="check an entitlements plist (e.g. from codesign) against the pinned set")
+    p.add_argument("plist", type=Path)
     p = sub.add_parser("fetch-previous")
     p.add_argument("--base-url", required=True)
     p.add_argument("--dest", type=Path, required=True)
@@ -642,6 +733,36 @@ def main(argv: list[str] | None = None) -> int:
             print(f"error: {error}")
         print("version is newer than everything published" if not errors else "not an upgrade")
         return 1 if errors else 0
+    if args.command == "inspect-signature":
+        data = args.executable.read_bytes()
+        entitlements, problems = read_embedded_signature(data)
+        print(f"executable: {len(data)} bytes, architectures {[hex(a) for a in macho_architectures(data)]}")
+        print(f"embedded entitlements: {entitlements}")
+        for problem in problems:
+            print(f"error: {problem}")
+        if entitlements is None:
+            print("error: no readable embedded signature")
+            return 1
+        if entitlements != EXPECTED_ENTITLEMENTS:
+            print(f"error: expected {EXPECTED_ENTITLEMENTS}")
+            return 1
+        if problems:
+            return 1
+        print("the executable's signature seals exactly the pinned entitlements")
+        return 0
+    if args.command == "compare-entitlements":
+        raw = args.plist.read_bytes()
+        start = raw.find(b"<?xml")
+        if start < 0:
+            print(f"error: no entitlements plist in {args.plist} ({raw[:200]!r})")
+            return 1
+        found = plist_to_python(plistlib.loads(raw[start:]))
+        print(f"entitlements read by codesign: {found}")
+        if found != EXPECTED_ENTITLEMENTS:
+            print(f"error: expected {EXPECTED_ENTITLEMENTS}")
+            return 1
+        print("codesign agrees with the pinned entitlements")
+        return 0
     if args.command == "fetch-previous":
         fetched = fetch_previous(args.base_url, args.dest)
         print(f"fetched {len(fetched)} published package(s): {', '.join(fetched) or 'none'}")

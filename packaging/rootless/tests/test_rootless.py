@@ -14,9 +14,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(HERE))
+import macho_fixture  # noqa: E402
 import rootless_tools as rt  # noqa: E402
 
-FAKE_LDID = str(HERE / "fake-ldid.sh")
+FAKE_LDID = str(HERE / "fake-ldid")
 # The synthetic app is not a complete Mach-O file, so these tests always use the stand-in.
 # The real ldid is exercised on the real archived app by ci-check.sh.
 REAL_LDID = None
@@ -47,6 +49,50 @@ def build(app: Path, out: Path, env_extra=None) -> subprocess.CompletedProcess:
     if not REAL_LDID:
         env["ALLOW_UNVERIFIED_SIGNATURE"] = "0"
     return subprocess.run([str(ROOT / "build-deb.sh"), str(app), str(out)], capture_output=True, text=True, env=env)
+
+
+class SignatureTests(unittest.TestCase):
+    """The validator reads the code signature itself, so a signing tool cannot vouch for itself."""
+
+    ENTS = plistlib.dumps(rt.EXPECTED_ENTITLEMENTS)
+
+    def exe(self) -> bytes:
+        return (struct.pack("<IIIIIIII", 0xFEEDFACF, rt.CPU_TYPE_ARM64, 0, 2, 0, 0, 0, 0) + b"\x07" * 9000)
+
+    def test_signed_file_yields_its_entitlements(self):
+        entitlements, problems = rt.read_embedded_signature(macho_fixture.sign(self.exe(), self.ENTS))
+        self.assertEqual(problems, [])
+        self.assertEqual(entitlements, rt.EXPECTED_ENTITLEMENTS)
+
+    def test_unsigned_file_is_reported(self):
+        entitlements, problems = rt.read_embedded_signature(self.exe())
+        self.assertIsNone(entitlements)
+        self.assertTrue(any("LC_CODE_SIGNATURE" in p for p in problems), problems)
+
+    def test_changed_code_breaks_the_page_hashes(self):
+        signed = bytearray(macho_fixture.sign(self.exe(), self.ENTS))
+        signed[5000] ^= 0xFF
+        _, problems = rt.read_embedded_signature(bytes(signed))
+        self.assertTrue(any("does not match its signed hash" in p for p in problems), problems)
+
+    def test_entitlements_swapped_after_signing_are_not_sealed(self):
+        signed = macho_fixture.sign(self.exe(), self.ENTS)
+        other = plistlib.dumps({**rt.EXPECTED_ENTITLEMENTS, "platform-application": True})
+        forged = signed.replace(self.ENTS, other.ljust(len(self.ENTS), b" ")[:len(self.ENTS)])
+        _, problems = rt.read_embedded_signature(forged)
+        self.assertTrue(any("entitlements" in p for p in problems), problems)
+
+    def test_wrong_entitlements_are_visible(self):
+        wrong = plistlib.dumps({"application-identifier": rt.BUNDLE_ID})
+        entitlements, problems = rt.read_embedded_signature(macho_fixture.sign(self.exe(), wrong))
+        self.assertEqual(problems, [])
+        self.assertNotEqual(entitlements, rt.EXPECTED_ENTITLEMENTS)
+
+    def test_resigning_replaces_the_old_signature(self):
+        once = macho_fixture.sign(self.exe(), plistlib.dumps({"application-identifier": rt.BUNDLE_ID}))
+        twice = macho_fixture.sign(once, self.ENTS)
+        entitlements, problems = rt.read_embedded_signature(twice)
+        self.assertEqual((entitlements, problems), (rt.EXPECTED_ENTITLEMENTS, []))
 
 
 class PackageTests(unittest.TestCase):
@@ -115,7 +161,7 @@ class PackageTests(unittest.TestCase):
         work = self.tmp / "re"
         subprocess.run(["dpkg-deb", "-R", str(deb), str(work)], check=True)
         exe = work / "var/jb/Applications/MandarinTutor.app/MandarinTutor"
-        exe.write_bytes(exe.read_bytes().split(b"\nFAKE-LDID")[0] if not REAL_LDID else b"\xcf\xfa\xed\xfe" + struct.pack("<I", rt.CPU_TYPE_ARM64) + b"\0" * 64)
+        exe.write_bytes(macho_fixture.strip_signature(exe.read_bytes()))
         stripped = self.tmp / "stripped.deb"
         subprocess.run(["dpkg-deb", "--root-owner-group", "-Zxz", "-b", str(work), str(stripped)], check=True, capture_output=True)
         errors, _ = rt.validate_deb(stripped, ldid=LDID, require_signature=True)

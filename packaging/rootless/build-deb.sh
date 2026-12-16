@@ -50,6 +50,14 @@ fi
 
 "$LDID" -Hsha256 -S"$HERE/entitlements.plist" "$TARGET"
 
+# Show what the signature really contains. The validator below judges it; this is for the log.
+{
+    echo "-- ldid -e (entitlements read back from the signed executable)"
+    "$LDID" -e "$TARGET/MandarinTutor" || true
+    echo "-- ldid -h (signature hashes)"
+    "$LDID" -h "$TARGET/MandarinTutor" || true
+} >&2
+
 INSTALLED_SIZE="$(du -sk "$STAGE/var" | cut -f1)"
 sed -e "s|@VERSION@|$VERSION|" -e "s|@INSTALLED_SIZE@|$INSTALLED_SIZE|" \
     "$HERE/control.template" > "$STAGE/DEBIAN/control"
