@@ -237,6 +237,37 @@ def read_embedded_signature(data: bytes) -> tuple[dict | None, list[str]]:
     return plist_to_python(entitlements), problems
 
 
+def describe_signature(data: bytes) -> str:
+    """Human-readable list of the blobs in a Mach-O code signature, for diagnosing tool disagreements."""
+    lines = []
+    if data[:4] != b"\xcf\xfa\xed\xfe":
+        return "not a thin 64-bit little-endian Mach-O file"
+    ncmds = struct.unpack("<I", data[16:20])[0]
+    offset = 32
+    for _ in range(ncmds):
+        cmd, size = struct.unpack("<II", data[offset:offset + 8])
+        if cmd == LC_CODE_SIGNATURE:
+            sig_off, sig_size = struct.unpack("<II", data[offset + 8:offset + 16])
+            blob = data[sig_off:sig_off + sig_size]
+            lines.append(f"LC_CODE_SIGNATURE at {sig_off}, size {sig_size}, file size {len(data)}")
+            magic, length, count = struct.unpack(">III", blob[:12])
+            lines.append(f"SuperBlob magic {magic:#x} length {length} blobs {count}")
+            for i in range(count):
+                slot, off = struct.unpack(">II", blob[12 + 8 * i:20 + 8 * i])
+                bmagic, blength = struct.unpack(">II", blob[off:off + 8])
+                lines.append(f"  slot {slot:#x} at {off}: magic {bmagic:#x} length {blength}")
+                if bmagic == CSMAGIC_ENTITLEMENTS:
+                    payload = blob[off + 8:off + blength]
+                    lines.append(f"    entitlements payload {len(payload)} bytes, ends with {payload[-24:]!r}")
+                if bmagic == CSMAGIC_CODEDIRECTORY:
+                    version, flags = struct.unpack(">II", blob[off + 8:off + 16])
+                    lines.append(f"    CodeDirectory version {version:#x} flags {flags:#x} "
+                                 f"hashType {blob[off + 37]} pageSizeLog2 {blob[off + 39]}")
+            return "\n".join(lines)
+        offset += size
+    return "no LC_CODE_SIGNATURE"
+
+
 # --------------------------------------------------------------------------- dpkg version order
 
 def _order(ch: str) -> int:
@@ -702,6 +733,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--packages", type=Path, required=True)
     p = sub.add_parser("inspect-signature", help="print and check the code signature embedded in an executable")
     p.add_argument("executable", type=Path)
+    p = sub.add_parser("dump-signature", help="list the blobs of the embedded signature (diagnostic)")
+    p.add_argument("executable", type=Path)
     p = sub.add_parser("compare-entitlements", help="check an entitlements plist (e.g. from codesign) against the pinned set")
     p.add_argument("plist", type=Path)
     p = sub.add_parser("fetch-previous")
@@ -749,6 +782,9 @@ def main(argv: list[str] | None = None) -> int:
         if problems:
             return 1
         print("the executable's signature seals exactly the pinned entitlements")
+        return 0
+    if args.command == "dump-signature":
+        print(describe_signature(args.executable.read_bytes()))
         return 0
     if args.command == "compare-entitlements":
         raw = args.plist.read_bytes()

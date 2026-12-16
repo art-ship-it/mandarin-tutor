@@ -30,6 +30,7 @@ dpkg-deb -x "$DEB" "$WORK/extracted"
 REAL_EXE="$WORK/extracted/var/jb/Applications/MandarinTutor.app/MandarinTutor"
 file "$REAL_EXE" || true
 python3 "$TOOLS" inspect-signature "$REAL_EXE"
+python3 "$TOOLS" dump-signature "$REAL_EXE"
 if command -v codesign >/dev/null 2>&1; then
     # Apple's own tool reads the embedded entitlements; they must equal the pinned set exactly.
     : > "$WORK/codesign-entitlements.plist"
@@ -43,7 +44,14 @@ if command -v codesign >/dev/null 2>&1; then
             break
         fi
     done
-    python3 "$TOOLS" compare-entitlements "$WORK/codesign-entitlements.plist"
+    if ! python3 "$TOOLS" compare-entitlements "$WORK/codesign-entitlements.plist"; then
+        # Still a failure: this only prints what is needed to understand the disagreement.
+        echo "Apple's codesign could not read the ldid signature. Reference signature made by codesign itself:"
+        cp "$REAL_EXE" "$WORK/codesign-reference"
+        codesign -f -s - --entitlements "$HERE/entitlements.plist" "$WORK/codesign-reference" 2>&1 || true
+        python3 "$TOOLS" dump-signature "$WORK/codesign-reference" || true
+        exit 1
+    fi
     codesign -vv "$REAL_EXE" 2>&1 || echo "(codesign -vv is informational: ldid signatures are ad hoc and made for iOS)"
 else
     echo "codesign is not available on this machine; skipped the second reader."
