@@ -45,6 +45,17 @@ struct TutorStudyDashboard: View {
                 .buttonStyle(.plain)
             }
 
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {
+                dashboardButton("Dictionary", symbol: "character.magnify") { sheet = .dictionary }
+                dashboardButton("Voice", symbol: "waveform") { sheet = .voice(nil) }
+                dashboardButton("Say it", symbol: "mouth") { sheet = .pronunciation }
+                dashboardButton("Vocabulary", symbol: "character.book.closed") { sheet = .vocabulary }
+                dashboardButton("Homework", symbol: "checklist") { sheet = .homework }
+                dashboardButton("Progress", symbol: "chart.xyaxis.line") { sheet = .progress }
+                dashboardButton("Reading", symbol: "text.book.closed") { sheet = .reading }
+                dashboardButton("Listening", symbol: "headphones") { sheet = .listening }
+            }
+
             HStack(spacing: 16) {
                 Image(systemName: "book.closed.fill")
                     .font(.system(size: 23, weight: .regular))
@@ -64,17 +75,6 @@ struct TutorStudyDashboard: View {
             .paperCard()
 
             DailyGoalCard(seconds: studySecondsToday, goalMinutes: Int(account.dailyGoalMinutes))
-
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {
-                dashboardButton("Dictionary", symbol: "character.magnify") { sheet = .dictionary }
-                dashboardButton("Voice", symbol: "waveform") { sheet = .voice(nil) }
-                dashboardButton("Say it", symbol: "mouth") { sheet = .pronunciation }
-                dashboardButton("Vocabulary", symbol: "character.book.closed") { sheet = .vocabulary }
-                dashboardButton("Homework", symbol: "checklist") { sheet = .homework }
-                dashboardButton("Progress", symbol: "chart.xyaxis.line") { sheet = .progress }
-                dashboardButton("Reading", symbol: "text.book.closed") { sheet = .reading }
-                dashboardButton("Listening", symbol: "headphones") { sheet = .listening }
-            }
 
             VStack(alignment: .leading, spacing: 14) {
                 HStack {

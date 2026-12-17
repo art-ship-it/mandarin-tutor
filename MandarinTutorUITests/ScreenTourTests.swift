@@ -14,7 +14,19 @@ final class ScreenTourTests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
+        app.terminate()  // each test must start a fresh process, or learners from earlier tests would still exist
         XCUIDevice.shared.orientation = .portrait
+    }
+
+    /// Scrolls the main page until the element is on screen (lazy grids only load what is visible).
+    private func scrollTo(_ target: XCUIElement, maxSwipes: Int = 8) -> Bool {
+        let page = app.scrollViews.firstMatch
+        var swipes = 0
+        while !(target.exists && target.isHittable) && swipes < maxSwipes {
+            page.swipeUp(velocity: .slow)
+            swipes += 1
+        }
+        return target.exists && target.isHittable
     }
 
     // MARK: helpers
@@ -92,8 +104,9 @@ final class ScreenTourTests: XCTestCase {
     private func visit(_ title: String) {
         XCTContext.runActivity(named: "Open \(title)") { _ in
             let tile = element("dashboard.\(title)")
-            guard tile.waitForExistence(timeout: 10) else {
-                XCTFail("Dashboard tile “\(title)” is missing")
+            guard scrollTo(tile) else {
+                XCTFail("Dashboard tile “\(title)” is missing or cannot be reached")
+                dumpScreen("missing-\(title)")
                 return
             }
             tile.tap()
@@ -110,8 +123,7 @@ final class ScreenTourTests: XCTestCase {
         app.launch()
         shot("\(label)-welcome")
         createLearner(name: "Mina")
-        if !element("dashboard.Dictionary").waitForExistence(timeout: 15) { dumpScreen("no-dashboard") }
-        XCTAssertTrue(element("dashboard.Dictionary").exists, "No dashboard after creating a learner")
+        XCTAssertTrue(app.staticTexts["Welcome,"].waitForExistence(timeout: 15), "The learner's page did not open after saving")
         shot("\(label)-dashboard")
         for title in ["Dictionary", "Voice", "Say it", "Vocabulary", "Homework", "Progress", "Reading", "Listening"] {
             visit(title)
@@ -131,19 +143,21 @@ final class ScreenTourTests: XCTestCase {
     func testLockAndWrongPinThenUnlock() {
         app.launch()
         createLearner(name: "Mina")
-        XCTAssertTrue(element("dashboard.Dictionary").waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Welcome,"].waitForExistence(timeout: 15))
+        XCTAssertTrue(scrollTo(element("dashboard.Dictionary")), "The study tiles are not reachable")
         let lock = button(containing: "Lock Mina")
         XCTAssertTrue(lock.waitForExistence(timeout: 5), "No lock button for the active learner")
         lock.tap()
 
-        let unlock = button(containing: "Unlock profile")
-        XCTAssertTrue(unlock.waitForExistence(timeout: 5))
-        unlock.tap()
+        let unlockButtons = app.buttons.matching(NSPredicate(format: "label == %@", "Unlock profile"))
+        XCTAssertTrue(unlockButtons.firstMatch.waitForExistence(timeout: 5))
+        unlockButtons.firstMatch.tap()
         let field = app.secureTextFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()
         field.typeText("9999")
-        app.buttons["Unlock profile"].tap()
+        // While the PIN sheet is open there are two buttons with this label; the sheet's is the last.
+        unlockButtons.element(boundBy: unlockButtons.count - 1).tap()
         shot("wrong-pin")
         XCTAssertFalse(element("dashboard.Dictionary").exists, "A wrong PIN must not unlock the profile")
 
@@ -151,14 +165,15 @@ final class ScreenTourTests: XCTestCase {
         field.press(forDuration: 1.0)
         if app.menuItems["Select All"].waitForExistence(timeout: 1) { app.menuItems["Select All"].tap() }
         field.typeText(pin)
-        app.buttons["Unlock profile"].tap()
-        XCTAssertTrue(element("dashboard.Dictionary").waitForExistence(timeout: 10), "The right PIN did not unlock the profile")
+        unlockButtons.element(boundBy: unlockButtons.count - 1).tap()
+        XCTAssertTrue(app.staticTexts["Welcome,"].waitForExistence(timeout: 10))
+        XCTAssertTrue(scrollTo(element("dashboard.Dictionary")), "The right PIN did not unlock the profile")
     }
 
     func testSecondLearnerStartsEmpty() {
         app.launch()
         createLearner(name: "Mina")
-        XCTAssertTrue(element("dashboard.Homework").waitForExistence(timeout: 15))
+        XCTAssertTrue(scrollTo(element("dashboard.Homework")), "The Homework tile is not reachable")
         element("dashboard.Homework").tap()
         XCTAssertTrue(app.staticTexts["No homework yet"].waitForExistence(timeout: 10), "A new learner should have no homework")
         shot("homework-empty")
