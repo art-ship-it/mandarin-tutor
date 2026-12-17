@@ -170,12 +170,19 @@ final class ScreenTourTests: XCTestCase {
         XCTAssertTrue(scrollTo(element("dashboard.Dictionary")), "The right PIN did not unlock the profile")
     }
 
-    func testSecondLearnerStartsEmpty() {
+    func testNewLearnerStartsWithNoHomework() {
         app.launch()
         createLearner(name: "Mina")
         XCTAssertTrue(scrollTo(element("dashboard.Homework")), "The Homework tile is not reachable")
         element("dashboard.Homework").tap()
-        XCTAssertTrue(app.staticTexts["No homework yet"].waitForExistence(timeout: 10), "A new learner should have no homework")
+        // The assignments list is below the creation form inside the sheet, and lists load lazily.
+        let empty = app.staticTexts["No homework yet"]
+        var swipes = 0
+        while !empty.exists && swipes < 8 {
+            app.windows.firstMatch.swipeUp(velocity: .slow)
+            swipes += 1
+        }
+        XCTAssertTrue(empty.exists, "A new learner should have no homework")
         shot("homework-empty")
         closeSheet()
     }
