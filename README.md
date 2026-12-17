@@ -90,10 +90,11 @@ Technology: Swift, SwiftUI, Core Data (SQLite), PencilKit, AVFoundation and Spee
 
 You do not need a Mac or administrator access. GitHub Actions (`.github/workflows/ios.yml`) runs on a hosted macOS runner with Xcode 16.4 for every push:
 
-1. XCTest unit tests on an iPad simulator.
+1. XCTest unit tests on an iPad simulator (80 at the time of writing, covering account isolation, the dictionary and spaced repetition, AI failure handling, and data snapshots).
 2. An unsigned `arm64` archive and unsigned IPA (uploaded as a workflow artifact; it cannot be installed as it is).
 3. The rootless `.deb` is built from that archive and signed with the real `ldid` on the macOS runner. CI then reads the code signature out of the executable itself and requires the exact entitlements (XML and DER, page hashes sealed), and checks package layout, architecture, metadata, repository indexes and hashes, and that a later build sorts as an update. Apple's `codesign` does not accept `ldid`'s DER form; see [INSTALLATION.md](INSTALLATION.md).
-4. A separate Linux job runs the packaging tests with the real `dpkg`, installing, upgrading, removing and purging the package in a scratch root and checking that data outside the package is untouched.
+4. A separate job drives the real app on an iPad simulator in portrait and landscape: it creates a learner, opens the eight study screens, checks PIN locking and wrong-PIN rejection, and exports screenshots as a workflow artifact. It is reported but does not fail the run yet, because it is new.
+5. A separate Linux job runs the packaging tests with the real `dpkg`, installing, upgrading, removing and purging the package in a scratch root and checking that data outside the package is untouched.
 
 Locally, with Xcode: open `MandarinTutor.xcodeproj` and run the `MandarinTutor` scheme. The packaging tests run anywhere with Python 3: `python3 -m unittest discover -s packaging/rootless/tests`.
 
@@ -107,6 +108,8 @@ See [INSTALLATION.md](INSTALLATION.md). In short, the intended route is Sileo on
 | --- | --- |
 | Unit tests and `arm64` build on GitHub Actions | Automated, run on every push |
 | Packaging, repository and update logic | Tested off-device (including real `dpkg` upgrade, remove and purge) |
+| Real `ldid` signing and entitlement read-back of the archived app | Verified on the macOS runner (not on the iPad) |
+| UI tour in portrait and landscape on an iPad simulator | Automated; the simulator is not a 10.5-inch iPad on iPadOS 17.7.11 |
 | Installing, launching and updating on the iPad through Sileo | **Not verified** |
 | App behaviour on iPadOS 17.7.11 and the 10.5-inch screen | **Not verified** |
 | Voice, Apple Pencil, Keychain, notifications on the iPad | **Not verified** |
