@@ -69,7 +69,24 @@ final class ScreenTourTests: XCTestCase {
         confirm.tap()
         confirm.typeText(pin)
         shot("create-learner")
-        app.buttons["Save"].tap()
+        let save = app.buttons["Save"]
+        XCTAssertTrue(save.isHittable, "Save is not tappable (is it covered by the keyboard?)")
+        save.tap()
+        let sheet = app.navigationBars["New profile"]
+        let gone = NSPredicate(format: "exists == false")
+        let closed = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: gone, object: sheet)], timeout: 10)
+        if closed != .completed {
+            XCTFail("The New profile sheet stayed open after Save")
+            dumpScreen("after-save")
+        }
+    }
+
+    /// Prints what is on screen so a failing CI run can be understood without the screenshots.
+    private func dumpScreen(_ label: String) {
+        let texts = app.staticTexts.allElementsBoundByIndex.prefix(40).map { $0.label }
+        let buttons = app.buttons.allElementsBoundByIndex.prefix(40).map { $0.label }
+        print("SCREEN-DUMP[\(label)] texts=\(texts) buttons=\(buttons)")
+        print("SCREEN-TREE[\(label)] \(String(app.debugDescription.prefix(6000)))")
     }
 
     private func visit(_ title: String) {
@@ -93,7 +110,8 @@ final class ScreenTourTests: XCTestCase {
         app.launch()
         shot("\(label)-welcome")
         createLearner(name: "Mina")
-        XCTAssertTrue(element("dashboard.Dictionary").waitForExistence(timeout: 15), "No dashboard after creating a learner")
+        if !element("dashboard.Dictionary").waitForExistence(timeout: 15) { dumpScreen("no-dashboard") }
+        XCTAssertTrue(element("dashboard.Dictionary").exists, "No dashboard after creating a learner")
         shot("\(label)-dashboard")
         for title in ["Dictionary", "Voice", "Say it", "Vocabulary", "Homework", "Progress", "Reading", "Listening"] {
             visit(title)
