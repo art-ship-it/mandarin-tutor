@@ -117,6 +117,7 @@ See [INSTALLATION.md](INSTALLATION.md). In short, the intended route is Sileo on
 
 ## Known limitations
 
+- On a palera1n jailbreak the app only runs while the device is jailbroken. After a full reboot you must run palera1n again before it will launch; your data is kept.
 - Not yet run on real hardware; expect device-only issues to turn up.
 - Sileo/palera1n installation depends on the exact entitlements and signing being accepted on the device. If they are not, the fix is a small, documented change, not a redesign; see [INSTALLATION.md](INSTALLATION.md).
 - Handwriting is compared with the stroke guide only; it is not recognised or scored by a trained model. Tones are not measured from speech.

@@ -49,5 +49,5 @@ Take the package from the latest successful CI run (artifact `mandarin-tutor-roo
 - [ ] Save an OpenRouter key, force-quit the app, relaunch, and confirm the key is still saved and a connection test works (this exercises the Keychain entitlements).
 - [ ] Create vocabulary, homework and a conversation, then install the *next* CI build over it. Confirm the profile, PIN, key, vocabulary, homework and history are all still present and the `Backups` folder was created.
 - [ ] Remove the package, then install it again. Record whether learner data came back. This decides whether removal is safe for learner data on this jailbreak.
-- [ ] Reboot and check the app still launches after a rootless userspace reboot.
+- [ ] Reboot. A palera1n jailbreak is semi-tethered: after a full reboot the jailbreak (and Sileo) is gone, so the app is **expected** not to launch until you run palera1n again. That is the jailbreak, not an app fault. After re-jailbreaking, confirm the app launches again and that learners, PINs, vocabulary, homework and the saved OpenRouter key are all still there (the data lives in the app's container and is not touched by the reboot).
 - [ ] If anything fails, record the exact symptom, iPadOS and palera1n versions, and any crash log or syslog lines.
