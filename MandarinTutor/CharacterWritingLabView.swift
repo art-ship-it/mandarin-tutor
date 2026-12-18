@@ -510,52 +510,156 @@ private struct CharacterWritingGrid: View {
     }
 }
 
+/// The writing canvas. It deliberately does not use `PKCanvasView`: on the target iPad PencilKit's
+/// Metal shader setup aborts the app (crash report, 18 Dec 2026), so this view captures touches and
+/// draws with Core Graphics instead. The result is still a `PKDrawing`, so saved drawings, stroke
+/// checking and backups keep working unchanged; PencilKit is only used as a data format here.
 private struct PencilCanvasView: UIViewRepresentable {
     @Binding var drawing: PKDrawing
 
-    func makeCoordinator() -> Coordinator {
-        Coordinator(self)
-    }
-
-    func makeUIView(context: Context) -> PKCanvasView {
-        let canvas = PKCanvasView()
-        canvas.delegate = context.coordinator
-        canvas.drawingPolicy = .anyInput
+    func makeUIView(context: Context) -> InkCanvasView {
+        let canvas = InkCanvasView()
         canvas.accessibilityIdentifier = "writing-canvas"
         canvas.accessibilityLabel = "Writing canvas"
         canvas.isAccessibilityElement = true
         canvas.accessibilityTraits = .allowsDirectInteraction
-        canvas.isRulerActive = false
-        canvas.isScrollEnabled = false
-        canvas.backgroundColor = .clear
-        canvas.isOpaque = false
-        canvas.tool = PKInkingTool(.pen, color: UIColor(TutorPalette.ink), width: 6)
         canvas.drawing = drawing
-        context.coordinator.lastDrawingData = drawing.dataRepresentation()
+        canvas.onDrawingChanged = { newDrawing in
+            // Deferred: this runs from a touch handler, and SwiftUI state must not change mid-update.
+            DispatchQueue.main.async { drawing = newDrawing }
+        }
         return canvas
     }
 
-    func updateUIView(_ canvas: PKCanvasView, context: Context) {
-        context.coordinator.parent = self
-        let data = drawing.dataRepresentation()
-        guard context.coordinator.lastDrawingData != data else { return }
-        canvas.drawing = drawing
-        context.coordinator.lastDrawingData = data
+    func updateUIView(_ canvas: InkCanvasView, context: Context) {
+        if canvas.drawing != drawing {
+            canvas.drawing = drawing
+        }
+    }
+}
+
+final class InkCanvasView: UIView {
+    var onDrawingChanged: ((PKDrawing) -> Void)?
+    var drawing = PKDrawing() {
+        didSet { setNeedsDisplay() }
     }
 
-    final class Coordinator: NSObject, PKCanvasViewDelegate {
-        var parent: PencilCanvasView
-        var lastDrawingData: Data?
+    private let lineWidth: CGFloat = 6
+    private let ink = UIColor(TutorPalette.ink)
+    private var livePoints: [PKStrokePoint] = []
+    private var liveStart: TimeInterval = 0
+    private var trackedTouch: UITouch?
 
-        init(_ parent: PencilCanvasView) {
-            self.parent = parent
-        }
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isOpaque = false
+        isMultipleTouchEnabled = false
+        contentMode = .redraw
+    }
 
-        func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
-            let currentDrawing = canvasView.drawing
-            lastDrawingData = currentDrawing.dataRepresentation()
-            parent.drawing = currentDrawing
+    required init?(coder: NSCoder) {
+        fatalError("InkCanvasView is created in code")
+    }
+
+    // MARK: Touch capture (finger and Apple Pencil)
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard trackedTouch == nil, let touch = touches.first else { return }
+        trackedTouch = touch
+        livePoints = []
+        liveStart = touch.timestamp
+        append(touch, event: event)
+        setNeedsDisplay()
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let touch = trackedTouch, touches.contains(touch) else { return }
+        append(touch, event: event)
+        setNeedsDisplay()
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let touch = trackedTouch, touches.contains(touch) else { return }
+        append(touch, event: event)
+        finishStroke()
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let touch = trackedTouch, touches.contains(touch) else { return }
+        trackedTouch = nil
+        livePoints = []
+        setNeedsDisplay()
+    }
+
+    private func append(_ touch: UITouch, event: UIEvent?) {
+        let samples = event?.coalescedTouches(for: touch) ?? [touch]
+        for sample in samples {
+            let force: CGFloat = sample.maximumPossibleForce > 0 && sample.type == .pencil
+                ? max(0.1, sample.force / sample.maximumPossibleForce) : 1
+            let point = PKStrokePoint(
+                location: sample.location(in: self),
+                timeOffset: max(0, sample.timestamp - liveStart),
+                size: CGSize(width: lineWidth, height: lineWidth),
+                opacity: 1,
+                force: force,
+                azimuth: sample.type == .pencil ? sample.azimuthAngle(in: self) : 0,
+                altitude: sample.type == .pencil ? sample.altitudeAngle : .pi / 2
+            )
+            livePoints.append(point)
         }
+    }
+
+    private func finishStroke() {
+        defer {
+            trackedTouch = nil
+            livePoints = []
+            setNeedsDisplay()
+        }
+        guard let first = livePoints.first else { return }
+        var points = livePoints
+        if points.count < 2 {
+            // A tap becomes a dot: a stroke needs at least two points.
+            points.append(PKStrokePoint(
+                location: CGPoint(x: first.location.x + 0.1, y: first.location.y),
+                timeOffset: first.timeOffset + 0.01, size: first.size, opacity: 1,
+                force: first.force, azimuth: first.azimuth, altitude: first.altitude))
+        }
+        let path = PKStrokePath(controlPoints: points, creationDate: Date())
+        let stroke = PKStroke(ink: PKInk(.pen, color: ink), path: path)
+        let updated = PKDrawing(strokes: drawing.strokes + [stroke])
+        drawing = updated
+        onDrawingChanged?(updated)
+    }
+
+    // MARK: Drawing
+
+    override func draw(_ rect: CGRect) {
+        guard let context = UIGraphicsGetCurrentContext() else { return }
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+        context.setLineWidth(lineWidth)
+        context.setStrokeColor(ink.cgColor)
+        for stroke in drawing.strokes {
+            let points = stroke.path.interpolatedPoints(by: .distance(2)).map { $0.location }
+            trace(points, in: context)
+        }
+        trace(livePoints.map { $0.location }, in: context)
+    }
+
+    private func trace(_ points: [CGPoint], in context: CGContext) {
+        guard let first = points.first else { return }
+        if points.count == 1 {
+            context.fillEllipse(in: CGRect(x: first.x - lineWidth / 2, y: first.y - lineWidth / 2,
+                                           width: lineWidth, height: lineWidth))
+            return
+        }
+        context.beginPath()
+        context.move(to: first)
+        for point in points.dropFirst() {
+            context.addLine(to: point)
+        }
+        context.strokePath()
     }
 }
 

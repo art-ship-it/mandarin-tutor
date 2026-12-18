@@ -73,13 +73,12 @@ final class ScreenTourTests: XCTestCase {
         let nameField = app.textFields["Name"]
         XCTAssertTrue(nameField.waitForExistence(timeout: 5))
         nameField.tap()
-        nameField.typeText(name)
-        let pinField = app.secureTextFields["4–8 digits"]
-        pinField.tap()
-        pinField.typeText(pin)
-        let confirm = app.secureTextFields["Confirm PIN"]
-        confirm.tap()
-        confirm.typeText(pin)
+        nameField.typeText(name + "\n")
+        enterPIN(pin)
+        let confirmRow = app.buttons["pin.confirm"]
+        XCTAssertTrue(confirmRow.waitForExistence(timeout: 5), "The built-in PIN keypad is missing")
+        confirmRow.tap()
+        enterPIN(pin)
         shot("create-learner")
         let save = app.buttons["Save"]
         XCTAssertTrue(save.isHittable, "Save is not tappable (is it covered by the keyboard?)")
@@ -91,6 +90,21 @@ final class ScreenTourTests: XCTestCase {
             XCTFail("The New profile sheet stayed open after Save")
             dumpScreen("after-save")
         }
+    }
+
+    /// Types digits on the app's own keypad (there is no system keyboard for PINs).
+    private func enterPIN(_ digits: String, file: StaticString = #filePath, line: UInt = #line) {
+        for digit in digits {
+            let key = app.buttons["keypad.\(digit)"]
+            XCTAssertTrue(key.waitForExistence(timeout: 5), "Keypad key \(digit) is missing", file: file, line: line)
+            key.tap()
+        }
+    }
+
+    private func clearPIN(file: StaticString = #filePath, line: UInt = #line) {
+        let clear = app.buttons["keypad.clear"]
+        XCTAssertTrue(clear.waitForExistence(timeout: 5), "Keypad Clear key is missing", file: file, line: line)
+        clear.tap()
     }
 
     /// Prints what is on screen so a failing CI run can be understood without the screenshots.
@@ -152,19 +166,14 @@ final class ScreenTourTests: XCTestCase {
         let unlockButtons = app.buttons.matching(NSPredicate(format: "label == %@", "Unlock profile"))
         XCTAssertTrue(unlockButtons.firstMatch.waitForExistence(timeout: 5))
         unlockButtons.firstMatch.tap()
-        let field = app.secureTextFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
-        field.tap()
-        field.typeText("9999")
+        enterPIN("9999")
         // While the PIN sheet is open there are two buttons with this label; the sheet's is the last.
         unlockButtons.element(boundBy: unlockButtons.count - 1).tap()
         shot("wrong-pin")
         XCTAssertFalse(element("dashboard.Dictionary").exists, "A wrong PIN must not unlock the profile")
 
-        field.tap()
-        field.press(forDuration: 1.0)
-        if app.menuItems["Select All"].waitForExistence(timeout: 1) { app.menuItems["Select All"].tap() }
-        field.typeText(pin)
+        clearPIN()
+        enterPIN(pin)
         unlockButtons.element(boundBy: unlockButtons.count - 1).tap()
         XCTAssertTrue(app.staticTexts["Welcome,"].waitForExistence(timeout: 10))
         XCTAssertTrue(scrollTo(element("dashboard.Dictionary")), "The right PIN did not unlock the profile")
@@ -185,5 +194,34 @@ final class ScreenTourTests: XCTestCase {
         XCTAssertTrue(empty.exists, "A new learner should have no homework")
         shot("homework-empty")
         closeSheet()
+    }
+
+    func testWritingLabOpensAndAcceptsAStroke() {
+        app.launch()
+        createLearner(name: "Mina")
+        let open = button(containing: "Writing lab")
+        XCTAssertTrue(scrollTo(open), "The Writing lab button is not reachable")
+        open.tap()
+        let canvas = element("writing-canvas")
+        XCTAssertTrue(canvas.waitForExistence(timeout: 15) || scrollTo(canvas), "The writing canvas did not appear")
+        XCTAssertTrue(scrollToInSheet(canvas), "The writing canvas is not reachable")
+        let start = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.25))
+        let end = canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.75))
+        start.press(forDuration: 0.05, thenDragTo: end)
+        XCTAssertEqual(app.state, .runningForeground, "The app quit while drawing")
+        shot("writing-lab-after-stroke")
+        let clear = app.buttons["Clear"]
+        if clear.exists { clear.tap() }
+        XCTAssertEqual(app.state, .runningForeground)
+        closeSheet()
+    }
+
+    private func scrollToInSheet(_ target: XCUIElement, maxSwipes: Int = 8) -> Bool {
+        var swipes = 0
+        while !(target.exists && target.isHittable) && swipes < maxSwipes {
+            app.windows.firstMatch.swipeUp(velocity: .slow)
+            swipes += 1
+        }
+        return target.exists && target.isHittable
     }
 }

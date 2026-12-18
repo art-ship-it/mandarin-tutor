@@ -295,6 +295,7 @@ private struct AccountProfileSheet: View {
     @State private var pin = ""
     @State private var confirmation = ""
     @State private var errorMessage: String?
+    @FocusState private var nameFocused: Bool
 
     init(accounts: AccountRepository, account: Account?, onSave: @escaping (Account) -> Void) {
         self.account = account
@@ -310,14 +311,14 @@ private struct AccountProfileSheet: View {
                     TextField("Name", text: $name)
                         .textContentType(.name)
                         .autocorrectionDisabled()
+                        .submitLabel(.done)
+                        .focused($nameFocused)
                 }
-                Section(account == nil ? "Create a PIN" : "Change PIN") {
-                    SecureField(account == nil ? "4–8 digits" : "New PIN (optional)", text: $pin)
-                        .keyboardType(.numberPad)
-                        .textContentType(.oneTimeCode)
-                    SecureField("Confirm PIN", text: $confirmation)
-                        .keyboardType(.numberPad)
-                        .textContentType(.oneTimeCode)
+                Section(account == nil ? "Create a PIN" : "Change PIN (optional)") {
+                    PINPairEntry(pin: $pin, confirmation: $confirmation,
+                                 pinTitle: account == nil ? "PIN" : "New PIN")
+                        .padding(.vertical, 6)
+                        .listRowBackground(Color.clear)
                 }
                 if let errorMessage {
                     Text(errorMessage)
@@ -325,6 +326,9 @@ private struct AccountProfileSheet: View {
                 }
             }
             .scrollContentBackground(.hidden)
+            .scrollDismissesKeyboard(.immediately)
+            .onChange(of: pin) { _, _ in nameFocused = false }
+            .onChange(of: confirmation) { _, _ in nameFocused = false }
             .background(TutorPalette.paper)
             .navigationTitle(account == nil ? "New profile" : "Edit profile")
             .navigationBarTitleDisplayMode(.inline)
@@ -379,12 +383,7 @@ private struct PINGateSheet: View {
                 Text("Enter \(account.displayName)’s PIN to open their private study space.")
                     .font(TutorType.body)
                     .foregroundStyle(TutorPalette.mutedInk)
-                SecureField("4–8 digit PIN", text: $pin)
-                    .keyboardType(.numberPad)
-                    .textContentType(.oneTimeCode)
-                    .font(.system(size: 22, design: .rounded))
-                    .padding(14)
-                    .background(TutorPalette.card, in: RoundedRectangle(cornerRadius: 12))
+                PINEntry(pin: $pin)
                 if let errorMessage {
                     Text(errorMessage)
                         .font(TutorType.caption)
