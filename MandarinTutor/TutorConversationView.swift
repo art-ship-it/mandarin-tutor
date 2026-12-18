@@ -217,7 +217,8 @@ struct TutorConversationView: View {
     @ViewBuilder
     private func messageBubble(_ turn: ChatTurn) -> some View {
         HStack {
-            if turn.role == "assistant" { Spacer(minLength: 30) }
+            // The learner’s messages sit on the right, the tutor’s on the left.
+            if turn.role == "user" { Spacer(minLength: 30) }
             Text(turn.role == "user" ? AttributedString(turn.content) : TutorMarkdown.attributed(turn.content))
                 .font(TutorType.body)
                 .foregroundStyle(turn.role == "user" ? .white : TutorPalette.ink)
@@ -239,7 +240,7 @@ struct TutorConversationView: View {
                     }
                 }
                 .frame(maxWidth: 560, alignment: turn.role == "user" ? .trailing : .leading)
-            if turn.role == "user" { Spacer(minLength: 30) }
+            if turn.role == "assistant" { Spacer(minLength: 30) }
         }
         .frame(maxWidth: .infinity, alignment: turn.role == "user" ? .trailing : .leading)
     }
