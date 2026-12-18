@@ -379,6 +379,7 @@ private struct PINGateSheet: View {
 
     var body: some View {
         NavigationStack {
+            ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 Text("Enter \(account.displayName)’s PIN to open their private study space.")
                     .font(TutorType.body)
@@ -390,14 +391,15 @@ private struct PINGateSheet: View {
                         .foregroundStyle(TutorPalette.cinnabar)
                 }
                 Button("Unlock profile", action: unlock)
+                    .accessibilityIdentifier("pin.unlock")
                     .font(TutorType.body.weight(.semibold))
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
                     .padding(14)
                     .background(TutorPalette.cinnabar, in: RoundedRectangle(cornerRadius: 12))
-                Spacer(minLength: 0)
             }
             .padding(24)
+            }
             .background(TutorPalette.paper.ignoresSafeArea())
             .navigationTitle("Private profile")
             .navigationBarTitleDisplayMode(.inline)

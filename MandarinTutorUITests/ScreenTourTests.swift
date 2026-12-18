@@ -168,13 +168,13 @@ final class ScreenTourTests: XCTestCase {
         unlockButtons.firstMatch.tap()
         enterPIN("9999")
         // While the PIN sheet is open there are two buttons with this label; the sheet's is the last.
-        unlockButtons.element(boundBy: unlockButtons.count - 1).tap()
+        app.buttons["pin.unlock"].firstMatch.tap()
         shot("wrong-pin")
         XCTAssertFalse(element("dashboard.Dictionary").exists, "A wrong PIN must not unlock the profile")
 
         clearPIN()
         enterPIN(pin)
-        unlockButtons.element(boundBy: unlockButtons.count - 1).tap()
+        app.buttons["pin.unlock"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Welcome,"].waitForExistence(timeout: 10))
         XCTAssertTrue(scrollTo(element("dashboard.Dictionary")), "The right PIN did not unlock the profile")
     }
