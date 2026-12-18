@@ -78,25 +78,25 @@ struct AccountHomeView: View {
                 .presentationDetents([.medium])
                 .presentationDragIndicator(.visible)
             }
-            .confirmationDialog(
+            .alert(
                 "Delete \(accountToDelete?.displayName ?? "this profile")?",
-                isPresented: $isShowingDeleteConfirmation,
-                titleVisibility: .visible
+                isPresented: $isShowingDeleteConfirmation
             ) {
                 Button("Delete profile and its data", role: .destructive) {
                     guard let accountToDelete else { return }
+                    let accountID = accountToDelete.id
                     do {
                         sessions.activate(accountID: nil)
-                        try OpenRouterKeyStore().delete(for: accountToDelete.id)
-                        AIAvailabilityStore().removeAll(for: accountToDelete.id)
-                        try accounts.deleteAccount(accountToDelete.id)
+                        try LearnerDataEraser.eraseDeviceData(for: accountID)
+                        try accounts.deleteAccount(accountID)
+                        self.accountToDelete = nil
                     } catch {
                         accountsError = error.localizedDescription
                     }
                 }
-                Button("Cancel", role: .cancel) {}
+                Button("Cancel", role: .cancel) { accountToDelete = nil }
             } message: {
-                Text("This permanently removes the profile and all of its saved sessions.")
+                Text("This permanently removes the profile and everything saved for it on this iPad: vocabulary, homework, conversations, course progress, milestones and its OpenRouter key.")
             }
             .alert("Could not update profiles", isPresented: Binding(
                 get: { accountsError != nil },
@@ -180,7 +180,7 @@ struct AccountHomeView: View {
                 Text(accounts.accounts.isEmpty ? "Begin with a profile." : "Who is learning today?")
                     .font(TutorType.title)
                     .foregroundStyle(TutorPalette.ink)
-                Text("Each learner has a separate, PIN-protected space on this iPad.")
+                Text("Each learner has a separate study space on this iPad, with an optional PIN.")
                     .font(TutorType.body)
                     .foregroundStyle(TutorPalette.mutedInk)
                 profileGrid
@@ -205,7 +205,7 @@ struct AccountHomeView: View {
                     Text("Add a learner")
                         .font(TutorType.title)
                         .foregroundStyle(TutorPalette.ink)
-                    Text("Create a personal profile and PIN")
+                    Text("Create a personal profile")
                         .font(TutorType.caption)
                         .foregroundStyle(TutorPalette.mutedInk)
                 }
@@ -214,7 +214,7 @@ struct AccountHomeView: View {
                 .contentShape(RoundedRectangle(cornerRadius: 18))
             }
             .buttonStyle(.plain)
-            .accessibilityHint("Create a separate PIN-protected learning profile")
+            .accessibilityHint("Create a separate learning profile with an optional PIN")
         }
     }
 
@@ -239,8 +239,13 @@ struct AccountHomeView: View {
                 .font(TutorType.title)
                 .foregroundStyle(TutorPalette.ink)
             HStack(spacing: 16) {
-                Button(isActive ? "Current learner" : "Unlock profile") {
-                    if !isActive { accountToUnlock = account }
+                Button(isActive ? "Current learner" : (account.hasPIN ? "Unlock profile" : "Open profile")) {
+                    guard !isActive else { return }
+                    if account.hasPIN {
+                        accountToUnlock = account
+                    } else {
+                        sessions.activate(accountID: account.id)
+                    }
                 }
                 .font(TutorType.caption)
                 .foregroundStyle(TutorPalette.cinnabar)
@@ -294,6 +299,7 @@ private struct AccountProfileSheet: View {
     @State private var name: String
     @State private var pin = ""
     @State private var confirmation = ""
+    @State private var usesPIN: Bool
     @State private var errorMessage: String?
     @FocusState private var nameFocused: Bool
 
@@ -301,6 +307,7 @@ private struct AccountProfileSheet: View {
         self.account = account
         self.onSave = onSave
         _name = State(initialValue: account?.displayName ?? "")
+        _usesPIN = State(initialValue: account?.hasPIN ?? true)
         _accounts = ObservedObject(wrappedValue: accounts)
     }
 
@@ -314,11 +321,21 @@ private struct AccountProfileSheet: View {
                         .submitLabel(.done)
                         .focused($nameFocused)
                 }
-                Section(account == nil ? "Create a PIN" : "Change PIN (optional)") {
-                    PINPairEntry(pin: $pin, confirmation: $confirmation,
-                                 pinTitle: account == nil ? "PIN" : "New PIN")
-                        .padding(.vertical, 6)
-                        .listRowBackground(Color.clear)
+                Section {
+                    Toggle("Protect this profile with a PIN", isOn: $usesPIN)
+                        .accessibilityIdentifier("profile.usesPIN")
+                    if usesPIN {
+                        PINPairEntry(pin: $pin, confirmation: $confirmation,
+                                     pinTitle: account?.hasPIN == true ? "New PIN" : "PIN")
+                            .padding(.vertical, 6)
+                            .listRowBackground(Color.clear)
+                    }
+                } header: {
+                    Text(account == nil ? "Privacy" : "PIN")
+                } footer: {
+                    Text(usesPIN
+                         ? (account?.hasPIN == true ? "Leave the PIN empty to keep the current one." : "Choose 4 to 8 digits.")
+                         : "Anyone using this iPad will be able to open this profile with one tap.")
                 }
                 if let errorMessage {
                     Text(errorMessage)
@@ -348,18 +365,24 @@ private struct AccountProfileSheet: View {
         do {
             let saved: Account
             if let account {
-                let newPIN: String? = pin.isEmpty ? nil : pin
+                let newPIN: String? = (usesPIN && !pin.isEmpty) ? pin : nil
                 if newPIN != nil && pin != confirmation {
                     errorMessage = "The PIN entries do not match."
                     return
                 }
-                saved = try accounts.updateAccount(account.id, name: name, newPIN: newPIN)
-            } else {
-                guard !pin.isEmpty, pin == confirmation else {
-                    errorMessage = "Enter and confirm the same PIN."
+                if usesPIN && !account.hasPIN && newPIN == nil {
+                    errorMessage = "Choose a PIN, or switch the PIN off."
                     return
                 }
-                saved = try accounts.createAccount(name: name, pin: pin)
+                saved = try accounts.updateAccount(account.id, name: name, newPIN: newPIN, removePIN: !usesPIN)
+            } else {
+                if usesPIN {
+                    guard !pin.isEmpty, pin == confirmation else {
+                        errorMessage = "Enter and confirm the same PIN."
+                        return
+                    }
+                }
+                saved = try accounts.createAccount(name: name, pin: usesPIN ? pin : "")
             }
             onSave(saved)
             dismiss()

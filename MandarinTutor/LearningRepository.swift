@@ -371,6 +371,7 @@ final class LearningRepository: ObservableObject {
         attempt.occurredAt = now
         attempt.account = account
         attempt.vocabularyItem = item
+        StudyActivity.credit(account: account, in: context, now: now)
     }
 
     func vocabularyItem(for accountID: UUID, simplified: String) throws -> VocabularyItem? {
@@ -764,6 +765,7 @@ final class LearningRepository: ObservableObject {
         attempt.score = wasCorrect ? 1 : 0
         attempt.occurredAt = now
         attempt.account = account
+        StudyActivity.credit(account: account, in: context, now: now)
         try save()
     }
 
@@ -798,6 +800,7 @@ final class LearningRepository: ObservableObject {
         practice.createdAt = Date()
         practice.score = score < 0 ? -1 : min(score, 1)
         practice.account = account
+        StudyActivity.credit(account: account, in: context)
         try save()
         return practice
     }
@@ -856,6 +859,33 @@ final class LearningRepository: ObservableObject {
         request.fetchLimit = 1_000
         request.fetchBatchSize = 100
         return try context.fetch(request)
+    }
+
+    /// Everything milestones are measured against, from this learner's real activity.
+    func learningSnapshot(for accountID: UUID, courseDays: Int, now: Date = Date()) throws -> LearningSnapshot {
+        guard let account = try findAccount(accountID) else { throw AccountError.accountNotFound }
+        let owned = NSPredicate(format: "account == %@", account)
+        func count(_ entity: String, _ extra: String? = nil) throws -> Int {
+            var predicates = [owned]
+            if let extra { predicates.append(NSPredicate(format: extra)) }
+            return try recordCount(entity, predicate: NSCompoundPredicate(andPredicateWithSubpredicates: predicates))
+        }
+        let dayRequest = NSFetchRequest<StudyDay>(entityName: "StudyDay")
+        dayRequest.predicate = NSPredicate(format: "account == %@ AND seconds > 0", account)
+        let days = try context.fetch(dayRequest)
+        var snapshot = LearningSnapshot()
+        snapshot.words = try count("VocabularyItem")
+        snapshot.mastered = try count("VocabularyItem", "status == \"mastered\"")
+        snapshot.studyDays = days.count
+        snapshot.studyMinutes = days.reduce(0) { $0 + Int($1.seconds) } / 60
+        snapshot.streak = streak(from: days.map(\.day), now: now)
+        snapshot.answers = try count("StudyAttempt")
+        snapshot.correctAnswers = try count("StudyAttempt", "isCorrect == YES")
+        snapshot.writtenCharacters = try count("CharacterPractice")
+        snapshot.homeworkDone = try count("HomeworkAssignment", "status == \"completed\"")
+        snapshot.conversations = try count("TutorSession")
+        snapshot.courseDays = courseDays
+        return snapshot
     }
 
     private func recordCount(_ entityName: String, predicate: NSPredicate) throws -> Int {

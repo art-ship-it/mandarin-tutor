@@ -254,6 +254,28 @@ actor DictionaryStore {
         return chosen
     }
 
+    /// Like `nextStudyItems`, but starts at an exact position and also returns where to continue,
+    /// so a course can move through the frequency list without ever going back.
+    func studyItems(
+        _ content: DictionaryContent,
+        from start: Int,
+        count: Int,
+        excluding: Set<String>
+    ) throws -> (entries: [DictionaryEntry], next: Int) {
+        var offset = max(start, 0)
+        var chosen: [DictionaryEntry] = []
+        while chosen.count < count {
+            let page = try studyList(content, offset: offset, limit: 200)
+            if page.isEmpty { break }
+            for (index, entry) in page.enumerated() where isStudyable(entry) && !excluding.contains(entry.simplified) {
+                chosen.append(entry)
+                if chosen.count == count { return (chosen, offset + index + 1) }
+            }
+            offset += page.count
+        }
+        return (chosen, offset)
+    }
+
     /// A random selection from a band, for endless drills and quiz distractors.
     func randomStudyItems(
         _ content: DictionaryContent,
@@ -427,5 +449,27 @@ actor DictionaryStore {
 
     private static func string(_ statement: OpaquePointer, _ column: Int32) -> String {
         sqlite3_column_text(statement, column).map { String(cString: $0) } ?? ""
+    }
+}
+
+/// The bundled dictionary as the source of course material. Works fully offline.
+struct DictionaryCourseSource: CourseSource {
+    let store: DictionaryStore
+
+    init(store: DictionaryStore = .shared) { self.store = store }
+
+    func nextItems(
+        _ track: CourseTrack,
+        from offset: Int,
+        count: Int,
+        excluding: Set<String>
+    ) async throws -> (headwords: [String], next: Int) {
+        let result = try await store.studyItems(
+            track == .words ? .words : .characters,
+            from: offset,
+            count: count,
+            excluding: excluding
+        )
+        return (result.entries.map(\.simplified), result.next)
     }
 }

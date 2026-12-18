@@ -173,13 +173,17 @@ final class AccountRepository: ObservableObject {
     }
 
     @discardableResult
-    func createAccount(name: String, pin: String) throws -> Account {
+    /// Creates a learner. An empty `pin` creates a profile without a PIN, which opens with one tap.
+    func createAccount(name: String, pin: String = "") throws -> Account {
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanName.isEmpty else { throw AccountError.emptyName }
-        try validate(pin: pin)
-
-        let salt = PINHasher.makeSalt()
-        let digest = try PINHasher.digest(pin: pin, salt: salt)
+        var salt = Data()
+        var digest = Data()
+        if !pin.isEmpty {
+            try validate(pin: pin)
+            salt = PINHasher.makeSalt()
+            digest = try PINHasher.digest(pin: pin, salt: salt)
+        }
         let account = Account(context: context)
         account.id = UUID()
         account.displayName = cleanName
@@ -205,7 +209,7 @@ final class AccountRepository: ObservableObject {
     }
 
     @discardableResult
-    func updateAccount(_ accountID: UUID, name: String, newPIN: String?) throws -> Account {
+    func updateAccount(_ accountID: UUID, name: String, newPIN: String?, removePIN: Bool = false) throws -> Account {
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanName.isEmpty else { throw AccountError.emptyName }
         let credentials: (salt: Data, digest: Data)?
@@ -222,6 +226,13 @@ final class AccountRepository: ObservableObject {
         if let credentials {
             account.pinSalt = credentials.salt
             account.pinDigest = credentials.digest
+            account.failedPINAttempts = 0
+            account.pinLockedUntil = nil
+        } else if removePIN {
+            account.pinSalt = Data()
+            account.pinDigest = Data()
+            account.failedPINAttempts = 0
+            account.pinLockedUntil = nil
         }
         try context.save()
         try reload()
@@ -232,6 +243,7 @@ final class AccountRepository: ObservableObject {
     /// a short, growing period so that PINs cannot be guessed quickly.
     func authenticate(accountID: UUID, pin: String, now: Date = Date()) throws -> Bool {
         guard let account = try findAccount(accountID) else { throw AccountError.accountNotFound }
+        guard account.hasPIN else { return true }
         if let lockedUntil = account.pinLockedUntil, lockedUntil > now {
             throw AccountError.tooManyAttempts(
                 seconds: max(1, Int(lockedUntil.timeIntervalSince(now).rounded(.up)))
@@ -365,6 +377,9 @@ final class AccountRepository: ObservableObject {
         message.role = role
         message.content = content
         message.session = session
+        if role == "user", let account = try findAccount(accountID) {
+            StudyActivity.credit(account: account, in: context)
+        }
         try context.save()
         return message
     }

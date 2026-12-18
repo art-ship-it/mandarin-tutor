@@ -7,6 +7,9 @@ final class Account: NSManagedObject, Identifiable {
     @NSManaged var displayName: String
     @NSManaged var pinSalt: Data
     @NSManaged var pinDigest: Data
+
+    /// Profiles may be created without a PIN; they open with one tap.
+    var hasPIN: Bool { !pinDigest.isEmpty }
     @NSManaged var createdAt: Date
     @NSManaged var learningLevel: String
     @NSManaged var preferredLanguage: String

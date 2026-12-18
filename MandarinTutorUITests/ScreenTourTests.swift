@@ -139,7 +139,7 @@ final class ScreenTourTests: XCTestCase {
         createLearner(name: "Mina")
         XCTAssertTrue(app.staticTexts["Welcome,"].waitForExistence(timeout: 15), "The learner's page did not open after saving")
         shot("\(label)-dashboard")
-        for title in ["Dictionary", "Voice", "Say it", "Vocabulary", "Homework", "Progress", "Reading", "Listening"] {
+        for title in ["Dictionary", "Voice", "Say it", "Vocabulary", "Homework", "Progress", "Reading", "Listening", "Course", "Milestones"] {
             visit(title)
         }
     }
@@ -177,6 +177,45 @@ final class ScreenTourTests: XCTestCase {
         app.buttons["pin.unlock"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Welcome,"].waitForExistence(timeout: 10))
         XCTAssertTrue(scrollTo(element("dashboard.Dictionary")), "The right PIN did not unlock the profile")
+    }
+
+    func testLearnerWithoutPinOpensWithOneTapAndCanBeDeleted() {
+        app.launch()
+        let add = button(containing: "Add a learner")
+        XCTAssertTrue(add.waitForExistence(timeout: 15))
+        add.tap()
+        let nameField = app.textFields["Name"]
+        XCTAssertTrue(nameField.waitForExistence(timeout: 5))
+        nameField.tap()
+        nameField.typeText("Open" + "\n")
+        let toggle = app.switches["profile.usesPIN"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5), "No switch to turn the PIN off")
+        toggle.tap()
+        XCTAssertFalse(app.buttons["keypad.1"].exists, "The keypad should disappear when the PIN is off")
+        app.buttons["Save"].tap()
+        XCTAssertTrue(app.staticTexts["Welcome,"].waitForExistence(timeout: 15), "A profile without a PIN did not open")
+
+        // Lock it, then open it again with one tap and no PIN.
+        let lock = button(containing: "Lock Open")
+        XCTAssertTrue(lock.waitForExistence(timeout: 5))
+        lock.tap()
+        let open = app.buttons.matching(NSPredicate(format: "label == %@", "Open profile")).firstMatch
+        XCTAssertTrue(open.waitForExistence(timeout: 5), "A profile without a PIN should say “Open profile”")
+        open.tap()
+        XCTAssertTrue(app.staticTexts["Welcome,"].waitForExistence(timeout: 10))
+
+        // Delete it: the profile list asks first, then removes the learner.
+        let lock2 = button(containing: "Lock Open")
+        XCTAssertTrue(lock2.waitForExistence(timeout: 5))
+        lock2.tap()
+        let delete = app.buttons["Delete"].firstMatch
+        XCTAssertTrue(delete.waitForExistence(timeout: 5), "The profile list has no Delete button")
+        delete.tap()
+        let confirm = app.alerts.buttons["Delete profile and its data"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "Deleting did not ask for confirmation")
+        confirm.tap()
+        XCTAssertTrue(button(containing: "Add a learner").waitForExistence(timeout: 10), "The learner was not deleted")
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "Open profile")).firstMatch.exists)
     }
 
     func testNewLearnerStartsWithNoHomework() {

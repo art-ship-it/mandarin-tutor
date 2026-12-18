@@ -80,7 +80,7 @@ struct DailyGoalCard: View {
             ProgressView(value: fraction)
                 .tint(fraction >= 1 ? TutorPalette.success : TutorPalette.cinnabar)
                 .animation(.easeOut(duration: 0.4), value: fraction)
-            Text(fraction >= 1 ? "Goal reached. 很好！" : "Time counts while a study screen is open.")
+            Text(fraction >= 1 ? "Goal reached. 很好！" : "Time counts while you answer, speak, write or chat, not while a screen is open.")
                 .font(TutorType.caption)
                 .foregroundStyle(TutorPalette.mutedInk)
         }

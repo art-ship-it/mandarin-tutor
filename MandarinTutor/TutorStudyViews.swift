@@ -12,6 +12,7 @@ struct TutorStudyDashboard: View {
     @State private var sheet: DashboardSheet?
     @State private var loadError: String?
     @State private var studySecondsToday = 0
+    @State private var newMilestones: [Milestone] = []
 
     private let columns = [GridItem(.adaptive(minimum: 250), spacing: 16)]
 
@@ -54,6 +55,8 @@ struct TutorStudyDashboard: View {
                 dashboardButton("Progress", symbol: "chart.xyaxis.line") { sheet = .progress }
                 dashboardButton("Reading", symbol: "text.book.closed") { sheet = .reading }
                 dashboardButton("Listening", symbol: "headphones") { sheet = .listening }
+                dashboardButton("Course", symbol: "map") { sheet = .course }
+                dashboardButton("Milestones", symbol: "rosette") { sheet = .milestones }
             }
 
             HStack(spacing: 16) {
@@ -272,6 +275,20 @@ struct TutorStudyDashboard: View {
         .onChange(of: learning.changeID) { _, _ in
             refreshStudyTime()
         }
+        .alert("New milestone", isPresented: Binding(
+            get: { !newMilestones.isEmpty },
+            set: { if !$0 { newMilestones = [] } }
+        )) {
+            Button("Great") { newMilestones = [] }
+            Button("See milestones") {
+                newMilestones = []
+                sheet = .milestones
+            }
+        } message: {
+            let shown = newMilestones.prefix(3).map(\.title).joined(separator: ", ")
+            let extra = newMilestones.count > 3 ? " and \(newMilestones.count - 3) more" : ""
+            Text("\(shown)\(extra)")
+        }
         .sheet(item: $sheet) { destination in
             Group {
                 switch destination {
@@ -329,6 +346,19 @@ struct TutorStudyDashboard: View {
                     }
                     .presentationDetents([.large])
                     .presentationDragIndicator(.visible)
+                case .course:
+                    CourseView(
+                        learning: learning,
+                        accountID: account.id,
+                        speechRate: account.speechRate,
+                        voiceIdentifier: account.mandarinVoiceIdentifier
+                    )
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
+                case .milestones:
+                    MilestonesView(learning: learning, accountID: account.id)
+                        .presentationDetents([.large])
+                        .presentationDragIndicator(.visible)
                 case .writing:
                     CharacterWritingLabView(learning: learning, sessions: sessions, accountID: account.id)
                         .presentationDetents([.large])
@@ -365,7 +395,6 @@ struct TutorStudyDashboard: View {
                     .presentationDragIndicator(.visible)
                 }
             }
-            .tracksStudyTime(learning: learning, accountID: account.id, isEnabled: destination.countsAsStudy)
         }
     }
 
@@ -408,6 +437,8 @@ struct TutorStudyDashboard: View {
 
     private func refreshStudyTime() {
         studySecondsToday = (try? learning.studySeconds(for: account.id)) ?? 0
+        let fresh = LearnerProgress(learning: learning).evaluateMilestones(for: account.id)
+        if !fresh.isEmpty { newMilestones = fresh }
     }
 
     private func deleteConversation(_ id: UUID) {
@@ -430,6 +461,8 @@ private enum DashboardSheet: Identifiable {
     case reading
     case listening
     case writing
+    case course
+    case milestones
     case voice(UUID?)
     case lesson(MandarinLesson)
     case conversation(UUID?)
@@ -461,6 +494,10 @@ private enum DashboardSheet: Identifiable {
             return "listening"
         case .writing:
             return "writing"
+        case .course:
+            return "course"
+        case .milestones:
+            return "milestones"
         case .voice(let id):
             return "voice-\(id?.uuidString ?? "new")"
         case .lesson(let lesson):
