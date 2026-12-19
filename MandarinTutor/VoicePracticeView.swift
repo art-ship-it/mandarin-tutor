@@ -1,5 +1,6 @@
 import AVFoundation
 import Combine
+import Network
 import Speech
 import SwiftUI
 import UIKit
@@ -70,6 +71,8 @@ struct VoicePracticeView: View {
     @State private var conversationTitle = "Voice practice"
     @State private var newlyRemembered: [String] = []
     @AppStorage private var readsEnglish: Bool
+    @AppStorage private var keepsSpeechOnDevice: Bool
+    @AppStorage private var handsFree: Bool
 
     private let keyStore = OpenRouterKeyStore()
     private let gateway = AIGateway()
@@ -91,7 +94,10 @@ struct VoicePracticeView: View {
         self.existingSessionID = existingSessionID
         self.onConversationUpdated = onConversationUpdated
         _conversationID = State(initialValue: existingSessionID)
-        _readsEnglish = AppStorage(wrappedValue: false, "voice.readsEnglish.\(accountID.uuidString)")
+        let prefix = LearnerLocalStore.prefix(for: accountID)
+        _readsEnglish = AppStorage(wrappedValue: false, prefix + "voice.readsEnglish")
+        _keepsSpeechOnDevice = AppStorage(wrappedValue: false, prefix + "voice.onDeviceOnly")
+        _handsFree = AppStorage(wrappedValue: false, prefix + "voice.handsFree")
     }
 
     var body: some View {
@@ -139,13 +145,16 @@ struct VoicePracticeView: View {
                             Spacer()
                             if !speech.transcript.isEmpty {
                                 Button("Clear") { speech.transcript = "" }
+                                    .disabled(speech.isListening)
                                     .font(TutorType.caption)
                                     .foregroundStyle(TutorPalette.cinnabar)
                             }
                         }
                         TextField("Speak, then review or edit the words here…", text: $speech.transcript, axis: .vertical)
                             .font(TutorType.body)
-                            .lineLimit(2...5)
+                            .lineLimit(3...12)
+                            .disabled(speech.isListening)
+                            .accessibilityIdentifier("voice.transcript")
                             .padding(12)
                             .background(TutorPalette.card, in: RoundedRectangle(cornerRadius: 12))
                         HStack(spacing: 12) {
@@ -153,11 +162,11 @@ struct VoicePracticeView: View {
                                 if speech.isListening {
                                     speech.stopListening()
                                 } else {
-                                    Task { await speech.startListening(localeIdentifier: inputLanguage.localeIdentifier) }
+                                    beginListening()
                                 }
                             } label: {
                                 Label(
-                                    speech.isListening ? "Stop listening" : "Listen",
+                                    speech.isListening ? "Stop" : "Speak now",
                                     systemImage: speech.isListening ? "stop.fill" : "mic.fill"
                                 )
                                 .font(TutorType.body.weight(.semibold))
@@ -168,6 +177,7 @@ struct VoicePracticeView: View {
                             }
                             .buttonStyle(.plain)
                             .disabled(isSending || speech.isSpeaking)
+                            .accessibilityIdentifier("voice.speakNow")
 
                             Button(action: sendTranscript) {
                                 Image(systemName: "arrow.up")
@@ -237,10 +247,21 @@ struct VoicePracticeView: View {
                         Toggle("Also read English explanations", isOn: $readsEnglish)
                             .font(TutorType.caption)
                             .tint(TutorPalette.cinnabar)
+                        Toggle("Hands-free conversation", isOn: $handsFree)
+                            .font(TutorType.caption)
+                            .tint(TutorPalette.cinnabar)
+                            .accessibilityIdentifier("voice.handsFree")
+                        Text("Hands-free sends each spoken line after a pause, reads the reply aloud, then listens again.")
+                            .font(TutorType.caption)
+                            .foregroundStyle(TutorPalette.mutedInk)
+                        Toggle("Keep speech on this iPad", isOn: $keepsSpeechOnDevice)
+                            .font(TutorType.caption)
+                            .tint(TutorPalette.cinnabar)
+                            .accessibilityIdentifier("voice.onDeviceOnly")
                     }
                     .paperCard()
 
-                    Text("Speech recognition uses Apple’s Speech framework. On-device recognition is requested when the selected language supports it; otherwise Apple’s service may require a network connection. Transcription can help with words and sentence content, but it does not measure tones or diagnose precise pronunciation.")
+                    Text("Speech recognition uses Apple’s Speech framework. When the iPad is online, your recording is sent to Apple for much more accurate Mandarin recognition. Turn on “Keep speech on this iPad” to keep it on the device, which also works offline but makes more mistakes. The words you speak are never sent to the tutor until you send them. Transcription can help with words and sentence content, but it does not measure tones or diagnose precise pronunciation.")
                         .font(TutorType.caption)
                         .foregroundStyle(TutorPalette.mutedInk)
                         .fixedSize(horizontal: false, vertical: true)
@@ -319,6 +340,16 @@ struct VoicePracticeView: View {
             newlyRemembered = []
             dismiss()
         }
+        .onChange(of: speech.utteranceCount) { _, _ in
+            // Hands-free: a pause after speaking sends the line.
+            guard handsFree, !isSending, speech.isListening else { return }
+            sendTranscript()
+        }
+        .onChange(of: speech.isSpeaking) { _, speaking in
+            // Hands-free: once the tutor has finished talking, listen again.
+            guard !speaking, handsFree, !isSending, !speech.isListening, scenePhase == .active else { return }
+            beginListening()
+        }
         .onDisappear {
             cancelRequest()
             speech.stopAndReset()
@@ -333,9 +364,9 @@ struct VoicePracticeView: View {
     }
 
     private var statusDetail: String {
-        if speech.isListening { return "Speak naturally. Your transcription will appear below." }
+        if speech.isListening { return "Speak naturally and pause between sentences. Your words appear below; tap Stop when you are done." }
         if speech.isSpeaking { return "The tutor’s reply is being read aloud." }
-        return "Choose an input language, speak a phrase, and send its transcription to your tutor."
+        return "Choose an input language, tap Speak now, and send what you said to your tutor."
     }
 
     @ViewBuilder
@@ -402,6 +433,32 @@ struct VoicePracticeView: View {
 
     private var currentModel: String {
         accounts.accounts.first(where: { $0.id == accountID })?.aiModel ?? ""
+    }
+
+    /// Words that help the recogniser: the tutor's last reply and the learner's due vocabulary.
+    private func recognitionHints() -> [String] {
+        guard inputLanguage == .mandarin else { return [] }
+        let due = ((try? learning.dueVocabulary(for: accountID)) ?? []).prefix(60).map(\.simplified)
+        return SpeechContext.contextualStrings(
+            lastTutorReply: turns.last(where: { $0.role == "assistant" })?.content,
+            vocabulary: Array(due)
+        )
+    }
+
+    private func beginListening() {
+        let language = inputLanguage
+        let hints = recognitionHints()
+        let onDeviceOnly = keepsSpeechOnDevice
+        let silence: TimeInterval = handsFree ? 2.4 : 1.8
+        Task {
+            await speech.startListening(
+                localeIdentifier: language.localeIdentifier,
+                continuous: true,
+                onDeviceOnly: onDeviceOnly,
+                contextualStrings: hints,
+                silenceSeconds: silence
+            )
+        }
     }
 
     private func sendTranscript() {
@@ -489,7 +546,7 @@ struct VoicePracticeView: View {
 
     /// The recent conversation, with the latest words marked as spoken practice.
     static func voicePrompt(from turns: [ChatTurn]) -> [ChatTurn] {
-        var prompt = ChatHistory.prompt(from: turns)
+        var prompt = ChatHistory.prompt(from: turns, limit: 20)
         if let last = prompt.last, last.role == "user" {
             prompt[prompt.count - 1] = ChatTurn(
                 role: "user",
@@ -605,6 +662,8 @@ final class MandarinSpeechController: NSObject, ObservableObject, AVSpeechSynthe
     @Published private(set) var isSpeaking = false
     @Published private(set) var errorMessage: String?
     @Published private(set) var needsPermissionSettings = false
+    /// Counts lines finished by a pause, so hands-free mode can send them.
+    @Published private(set) var utteranceCount = 0
 
     private let requestPermission: @Sendable () async -> VoicePermission
     private let audioEngine = AVAudioEngine()
@@ -614,11 +673,22 @@ final class MandarinSpeechController: NSObject, ObservableObject, AVSpeechSynthe
     private var speechRecognizer: SFSpeechRecognizer?
     private var hasInputTap = false
     private var holdsAudioSession = false
-    private var recognitionID: UUID?
     private var startAttempt: UUID?
     private var queuedUtterances: Set<ObjectIdentifier> = []
-    /// Languages where on-device recognition failed and the learner was told.
-    private var onlineLocales: Set<String> = []
+    private let requestRelay = SpeechRequestRelay()
+    private var accumulator = TranscriptAccumulator()
+    private var restartPolicy = RecognitionRestartPolicy()
+    private var wantsListening = false
+    private var continuousListening = false
+    private var segmentID: UUID?
+    private var segmentStart = Date()
+    private var heardInSegment = false
+    private var usingOnDevice = false
+    private var keepsSpeechOnDevice = false
+    private var hintStrings: [String] = []
+    private var silenceInterval: TimeInterval = 1.8
+    private var silenceTask: Task<Void, Never>?
+    private var limitTask: Task<Void, Never>?
 
     override convenience init() {
         self.init(requestPermission: { await VoicePermission.requestFromSystem() })
@@ -630,16 +700,25 @@ final class MandarinSpeechController: NSObject, ObservableObject, AVSpeechSynthe
         synthesizer.delegate = self
     }
 
-    func startListening(localeIdentifier: String) async {
+    /// Starts recognition. By default it hears one phrase and stops, replacing `transcript`.
+    /// With `continuous` it keeps going through pauses and restarts itself between segments,
+    /// adding to what is already in `transcript`, until stopped.
+    func startListening(
+        localeIdentifier: String,
+        continuous: Bool = false,
+        onDeviceOnly: Bool = false,
+        contextualStrings: [String] = [],
+        silenceSeconds: TimeInterval = 1.8
+    ) async {
         stopSpeaking()
         cancelRecognition()
-        transcript = ""
         errorMessage = nil
         needsPermissionSettings = false
 
         let attempt = UUID()
         startAttempt = attempt
         let permission = await requestPermission()
+        let online = permission.message == nil && !onDeviceOnly ? await NetworkReachability.isOnline() : false
         // The screen may have closed or the learner changed while iPadOS asked.
         guard startAttempt == attempt else { return }
         startAttempt = nil
@@ -653,6 +732,15 @@ final class MandarinSpeechController: NSObject, ObservableObject, AVSpeechSynthe
             errorMessage = "Speech recognition is not available for this language on this device."
             return
         }
+        // Apple's online recogniser is much more accurate for Mandarin, so it is used whenever
+        // the iPad is online unless the learner asked to keep speech on the device.
+        let onDevice = onDeviceOnly || !online
+        if onDevice && !recognizer.supportsOnDeviceRecognition {
+            errorMessage = onDeviceOnly
+                ? "This language cannot be recognised on the iPad itself. Turn off “Keep speech on this iPad” to use Apple’s online service."
+                : "Speech recognition needs an internet connection for this language. Connect and try again."
+            return
+        }
         guard recognizer.isAvailable else {
             errorMessage = "Apple’s speech recognition service is currently unavailable. Try again when online."
             return
@@ -660,14 +748,11 @@ final class MandarinSpeechController: NSObject, ObservableObject, AVSpeechSynthe
 
         do {
             let audioSession = AVAudioSession.sharedInstance()
-            try audioSession.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .duckOthers])
+            // Measurement mode switches off the gain control that quiet speech needs.
+            try audioSession.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .duckOthers])
             try audioSession.setActive(true)
             holdsAudioSession = true
 
-            let request = SFSpeechAudioBufferRecognitionRequest()
-            request.shouldReportPartialResults = true
-            let onDevice = recognizer.supportsOnDeviceRecognition && !onlineLocales.contains(localeIdentifier)
-            request.requiresOnDeviceRecognition = onDevice
             audioEngine.reset()
             let inputNode = audioEngine.inputNode
             let format = inputNode.outputFormat(forBus: 0)
@@ -676,36 +761,23 @@ final class MandarinSpeechController: NSObject, ObservableObject, AVSpeechSynthe
                 errorMessage = "The microphone is not available."
                 return
             }
-            Self.installTap(on: inputNode, format: format, request: request)
+            Self.installTap(on: inputNode, format: format, relay: requestRelay)
             hasInputTap = true
             audioEngine.prepare()
             try audioEngine.start()
 
-            recognitionRequest = request
             speechRecognizer = recognizer
+            usingOnDevice = onDevice
+            keepsSpeechOnDevice = onDeviceOnly
+            hintStrings = Array(contextualStrings.prefix(100))
+            silenceInterval = max(0.8, silenceSeconds)
+            continuousListening = continuous
+            if !continuous { transcript = "" }
+            accumulator = TranscriptAccumulator(committed: continuous ? transcript : "")
+            restartPolicy.reset()
+            wantsListening = true
             isListening = true
-            let currentRecognitionID = UUID()
-            recognitionID = currentRecognitionID
-            recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
-                guard result != nil || error != nil else { return }
-                let text = result?.bestTranscription.formattedString
-                let isFinal = result?.isFinal == true
-                let failure = error.map { $0 as NSError }
-                Task { @MainActor [weak self] in
-                    guard let self, self.recognitionID == currentRecognitionID else { return }
-                    if let text, !text.isEmpty {
-                        self.transcript = text
-                    }
-                    if let failure, !isFinal {
-                        self.report(failure, onDevice: onDevice, localeIdentifier: localeIdentifier)
-                    }
-                    if isFinal || failure != nil {
-                        self.stopAudioCapture()
-                        self.recognitionTask = nil
-                        self.recognitionID = nil
-                    }
-                }
-            }
+            beginSegment()
         } catch {
             cancelRecognition()
             deactivateAudioSession()
@@ -713,13 +785,154 @@ final class MandarinSpeechController: NSObject, ObservableObject, AVSpeechSynthe
         }
     }
 
-    /// Stops the microphone and waits for the final transcription.
+    /// Starts one recognition request. The microphone keeps running between segments.
+    private func beginSegment() {
+        guard wantsListening, let recognizer = speechRecognizer else { return }
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.shouldReportPartialResults = true
+        request.taskHint = .dictation
+        request.addsPunctuation = true
+        request.requiresOnDeviceRecognition = usingOnDevice
+        if !hintStrings.isEmpty { request.contextualStrings = hintStrings }
+        requestRelay.set(request)
+        recognitionRequest = request
+
+        let id = UUID()
+        segmentID = id
+        segmentStart = Date()
+        heardInSegment = false
+        recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
+            guard result != nil || error != nil else { return }
+            let text = result?.bestTranscription.formattedString
+            let isFinal = result?.isFinal == true
+            let failure = error.map { $0 as NSError }
+            Task { @MainActor [weak self] in
+                self?.handle(text: text, isFinal: isFinal, failure: failure, segment: id)
+            }
+        }
+        scheduleSegmentLimit(for: id)
+    }
+
+    private func handle(text: String?, isFinal: Bool, failure: NSError?, segment: UUID) {
+        guard segmentID == segment else { return }
+        if let text, !text.isEmpty {
+            heardInSegment = true
+            accumulator.updateLive(text)
+            transcript = accumulator.text
+            if wantsListening && continuousListening { scheduleSilenceBreak(for: segment) }
+        }
+        guard isFinal || failure != nil else { return }
+
+        silenceTask?.cancel()
+        limitTask?.cancel()
+        recognitionTask = nil
+        recognitionRequest = nil
+        segmentID = nil
+        accumulator.commitLive(newLine: isFinal && wantsListening && continuousListening)
+        transcript = accumulator.text
+
+        guard wantsListening else {
+            if let failure, accumulator.isEmpty { report(failure) }
+            return
+        }
+        guard continuousListening else {
+            // A single phrase: done, and only a real failure is reported.
+            endSession(message: failure != nil && !isFinal ? failureMessage(failure) : nil)
+            return
+        }
+        let duration = Date().timeIntervalSince(segmentStart)
+        switch restartPolicy.segmentEnded(heardWords: heardInSegment, duration: duration, failed: failure != nil) {
+        case .restart:
+            if usingOnDevice, failure != nil, !heardInSegment, !keepsSpeechOnDevice {
+                // On-device recognition keeps failing; fall back to Apple's service.
+                usingOnDevice = false
+            }
+            beginSegment()
+        case .stopQuietly:
+            endSession(message: nil)
+        case .stopWithFailure:
+            endSession(message: failureMessage(failure))
+        }
+    }
+
+    /// A pause ends the line: what was said is kept and recognition starts afresh.
+    private func scheduleSilenceBreak(for segment: UUID) {
+        silenceTask?.cancel()
+        let delay = silenceInterval
+        silenceTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled, let self, self.segmentID == segment, self.wantsListening else { return }
+            self.restartSegment(newLine: true)
+        }
+    }
+
+    /// Apple's online service stops a request after about a minute, so it is renewed first.
+    private func scheduleSegmentLimit(for segment: UUID) {
+        limitTask?.cancel()
+        guard !usingOnDevice, continuousListening else { return }
+        limitTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 50 * 1_000_000_000)
+            guard !Task.isCancelled, let self, self.segmentID == segment, self.wantsListening else { return }
+            self.restartSegment(newLine: false)
+        }
+    }
+
+    private func restartSegment(newLine: Bool) {
+        silenceTask?.cancel()
+        limitTask?.cancel()
+        requestRelay.set(nil)
+        recognitionRequest?.endAudio()
+        recognitionTask?.cancel()
+        recognitionTask = nil
+        recognitionRequest = nil
+        segmentID = nil
+        let hadWords = !accumulator.live.isEmpty
+        accumulator.commitLive(newLine: newLine)
+        transcript = accumulator.text
+        if newLine && hadWords { utteranceCount += 1 }
+        beginSegment()
+    }
+
+    /// Stops by itself (long silence or repeated failures), keeping the words so far.
+    private func endSession(message: String?) {
+        wantsListening = false
+        silenceTask?.cancel()
+        limitTask?.cancel()
+        requestRelay.set(nil)
+        recognitionRequest?.endAudio()
+        recognitionTask?.cancel()
+        recognitionTask = nil
+        recognitionRequest = nil
+        segmentID = nil
+        accumulator.commitLive(newLine: false)
+        transcript = accumulator.text
+        stopEngine()
+        errorMessage = message ?? errorMessage
+    }
+
+    /// Stops the microphone and waits briefly for the final transcription.
     func stopListening() {
         guard isListening else { return }
+        wantsListening = false
         isListening = false
+        silenceTask?.cancel()
+        limitTask?.cancel()
+        requestRelay.set(nil)
+        stopEngine()
         recognitionRequest?.endAudio()
         recognitionTask?.finish()
-        stopAudioCapture()
+        let pending = segmentID
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard let self, pending != nil, self.segmentID == pending else { return }
+            // No final result arrived; keep what was heard.
+            self.recognitionTask?.cancel()
+            self.recognitionTask = nil
+            self.recognitionRequest = nil
+            self.segmentID = nil
+            self.accumulator.commitLive(newLine: false)
+            self.transcript = self.accumulator.text
+        }
     }
 
     /// Stops the microphone and ignores anything still on its way.
@@ -805,42 +1018,50 @@ final class MandarinSpeechController: NSObject, ObservableObject, AVSpeechSynthe
         if !isListening { deactivateAudioSession() }
     }
 
-    private func report(_ failure: NSError, onDevice: Bool, localeIdentifier: String) {
+    private func failureMessage(_ failure: NSError?) -> String {
         // 1110 is Apple's "no speech was heard".
-        if failure.code == 1110 {
-            errorMessage = "No speech was heard. Tap Listen and try again."
-        } else if onDevice {
-            onlineLocales.insert(localeIdentifier)
-            errorMessage = "On-device recognition failed. Tap Listen again to use Apple’s online service, which sends the recording to Apple."
-        } else {
-            errorMessage = "Speech recognition ended: \(failure.localizedDescription)"
+        if failure?.code == 1110 {
+            return "No speech was heard. Tap Speak now and try again."
         }
+        if usingOnDevice {
+            return "On-device recognition failed. Turn off “Keep speech on this iPad” to use Apple’s online service, which sends the recording to Apple."
+        }
+        return "Speech recognition ended: \(failure?.localizedDescription ?? "unknown error")"
+    }
+
+    private func report(_ failure: NSError) {
+        errorMessage = failureMessage(failure)
     }
 
     /// The tap runs on the audio thread, so it is created away from the main actor.
     private nonisolated static func installTap(
         on node: AVAudioInputNode,
         format: AVAudioFormat,
-        request: SFSpeechAudioBufferRecognitionRequest
+        relay: SpeechRequestRelay
     ) {
         node.installTap(onBus: 0, bufferSize: 1_024, format: format) { buffer, _ in
-            request.append(buffer)
+            relay.append(buffer)
         }
     }
 
     private func cancelRecognition() {
         startAttempt = nil
-        stopAudioCapture()
+        wantsListening = false
+        silenceTask?.cancel()
+        limitTask?.cancel()
+        requestRelay.set(nil)
+        stopEngine()
         recognitionRequest?.endAudio()
         recognitionTask?.cancel()
         recognitionRequest = nil
         recognitionTask = nil
         speechRecognizer = nil
-        recognitionID = nil
+        segmentID = nil
+        accumulator.discardLive()
         isListening = false
     }
 
-    private func stopAudioCapture() {
+    private func stopEngine() {
         if audioEngine.isRunning {
             audioEngine.stop()
         }
@@ -848,7 +1069,6 @@ final class MandarinSpeechController: NSObject, ObservableObject, AVSpeechSynthe
             audioEngine.inputNode.removeTap(onBus: 0)
             hasInputTap = false
         }
-        recognitionRequest = nil
         isListening = false
     }
 
@@ -857,5 +1077,59 @@ final class MandarinSpeechController: NSObject, ObservableObject, AVSpeechSynthe
         holdsAudioSession = false
         // A busy session is released by iPadOS later; nothing for the learner to do.
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+}
+
+/// Hands microphone buffers to whichever recognition request is current. The audio thread
+/// calls `append`, the main actor swaps requests, so access is locked.
+final class SpeechRequestRelay: @unchecked Sendable {
+    private let lock = NSLock()
+    private var request: SFSpeechAudioBufferRecognitionRequest?
+
+    func set(_ request: SFSpeechAudioBufferRecognitionRequest?) {
+        lock.lock()
+        self.request = request
+        lock.unlock()
+    }
+
+    func append(_ buffer: AVAudioPCMBuffer) {
+        lock.lock()
+        let current = request
+        lock.unlock()
+        current?.append(buffer)
+    }
+}
+
+/// A one-off, quick check of whether the iPad has a network path.
+enum NetworkReachability {
+    private final class Gate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var open = true
+        func take() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            let wasOpen = open
+            open = false
+            return wasOpen
+        }
+    }
+
+    static func isOnline(timeout: TimeInterval = 1.0) async -> Bool {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            let monitor = NWPathMonitor()
+            let queue = DispatchQueue(label: "art.shipit.MandarinTutor.reachability")
+            let gate = Gate()
+            monitor.pathUpdateHandler = { path in
+                guard gate.take() else { return }
+                monitor.cancel()
+                continuation.resume(returning: path.status == .satisfied)
+            }
+            monitor.start(queue: queue)
+            queue.asyncAfter(deadline: .now() + timeout) {
+                guard gate.take() else { return }
+                monitor.cancel()
+                continuation.resume(returning: false)
+            }
+        }
     }
 }
