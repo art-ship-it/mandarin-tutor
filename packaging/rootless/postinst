@@ -1,0 +1,22 @@
+#!/var/jb/bin/sh
+# Registers the app with the Home Screen. Never touches learner data.
+set -e
+PATH=/var/jb/usr/bin:/var/jb/bin:/var/jb/usr/sbin:/var/jb/sbin:$PATH
+APP=/var/jb/Applications/MandarinTutor.app
+
+case "$1" in
+    configure)
+        if command -v uicache >/dev/null 2>&1; then
+            # A failed registration must not leave the package half configured.
+            if ! uicache -p "$APP"; then
+                echo "Mandarin Tutor: uicache could not register the app. Respring, or run" >&2
+                echo "  uicache -p $APP" >&2
+            fi
+        else
+            echo "Mandarin Tutor: uicache was not found. Install the 'uikittools' package, run" >&2
+            echo "  uicache -p $APP" >&2
+            echo "or respring, to make the icon appear." >&2
+        fi
+        ;;
+esac
+exit 0

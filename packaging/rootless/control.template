@@ -1,0 +1,10 @@
+Package: art.shipit.mandarintutor
+Name: Mandarin Tutor
+Version: @VERSION@
+Architecture: iphoneos-arm64
+Maintainer: art-ship-it <art-ship-it@users.noreply.github.com>
+Author: art-ship-it <art-ship-it@users.noreply.github.com>
+Installed-Size: @INSTALLED_SIZE@
+Depends: firmware (>= 17.0)
+Section: Education
+Description: AI Mandarin tutor for iPad with learner profiles, offline dictionary, handwriting and voice practice

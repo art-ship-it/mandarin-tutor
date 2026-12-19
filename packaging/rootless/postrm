@@ -1,0 +1,11 @@
+#!/var/jb/bin/sh
+# Removing or purging the package deliberately leaves the learner data alone.
+set -e
+
+case "$1" in
+    remove|purge)
+        echo "Mandarin Tutor: learner profiles and progress are kept in the app's data container" >&2
+        echo "and were not deleted. Installing the app again brings them back." >&2
+        ;;
+esac
+exit 0

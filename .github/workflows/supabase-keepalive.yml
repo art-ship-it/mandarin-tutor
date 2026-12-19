@@ -1,0 +1,29 @@
+name: Supabase keep-alive
+
+# Supabase pauses free projects after about a week without activity. This makes one harmless
+# read of the public platform_settings table twice a week. It uses only the publishable key,
+# which is already public in the app, so it needs no repository secret.
+# Scheduled workflows run from the default branch, so this starts working once it is on main.
+on:
+  schedule:
+    - cron: "17 6 * * 1,4"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read platform settings
+        run: |
+          set -euo pipefail
+          url="https://awydavpzwhvothrjiohd.supabase.co/rest/v1/platform_settings?select=key&limit=1"
+          key="sb_publishable_s9Z4M6LMqNPp5UOvNU0NXw_2JEi63dt"
+          code=$(curl -sS -o /tmp/out.json -w '%{http_code}' -H "apikey: ${key}" "$url")
+          echo "HTTP ${code}"
+          if [ "$code" != "200" ]; then
+            cat /tmp/out.json
+            exit 1
+          fi

@@ -1,0 +1,179 @@
+name: iOS build and test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  packaging-tests:
+    name: Rootless packaging tests with dpkg
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run packaging tests (as root so dpkg can run the real maintainer scripts)
+        run: sudo python3 -m unittest discover -s packaging/rootless/tests -v
+
+  build-test-ipa:
+    name: Test and export unsigned iPad IPA
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Verify selected Xcode
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks
+
+      - name: Run unit tests on an iPad simulator
+        run: |
+          SIMULATOR_ID="$(xcrun simctl list devices available -j | python3 -c '
+          import json
+          import sys
+
+          device_groups = json.load(sys.stdin)["devices"]
+          devices = [
+              device
+              for group in device_groups.values()
+              for device in group
+              if device.get("isAvailable") and "iPad" in device["name"]
+          ]
+          if not devices:
+              raise SystemExit("No available iPad simulator is installed on this runner.")
+          preferred = next(
+              (device for device in devices if "iPad Pro (10.5-inch)" in device["name"]),
+              devices[0],
+          )
+          print(preferred["udid"])
+          ')"
+          echo "Testing with iPad simulator $SIMULATOR_ID"
+          xcodebuild test \
+            -project MandarinTutor.xcodeproj \
+            -scheme MandarinTutor \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+            -derivedDataPath "$RUNNER_TEMP/MandarinTutor-TestDerivedData" \
+            -resultBundlePath "$RUNNER_TEMP/MandarinTutorTests.xcresult" \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Upload XCTest results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mandarin-tutor-xctest-results-${{ github.run_number }}
+          path: ${{ runner.temp }}/MandarinTutorTests.xcresult
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Archive native arm64 iPad app
+        run: |
+          xcodebuild archive \
+            -project MandarinTutor.xcodeproj \
+            -scheme MandarinTutor \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/MandarinTutor.xcarchive" \
+            -derivedDataPath "$RUNNER_TEMP/MandarinTutor-ArchiveDerivedData" \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=
+
+      - name: Package unsigned IPA
+        run: |
+          scripts/package-unsigned-ipa.sh \
+            "$RUNNER_TEMP/MandarinTutor.xcarchive/Products/Applications/MandarinTutor.app" \
+            "$RUNNER_TEMP/MandarinTutor-unsigned.ipa"
+
+      - name: Install packaging tools
+        run: brew install ldid dpkg
+
+      - name: Build and validate the rootless Sileo package (nothing is published)
+        run: |
+          packaging/rootless/ci-check.sh \
+            "$RUNNER_TEMP/MandarinTutor.xcarchive/Products/Applications/MandarinTutor.app" \
+            "$RUNNER_TEMP/rootless"
+
+      - name: Upload rootless package and repository preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: mandarin-tutor-rootless-package-${{ github.run_number }}
+          path: |
+            ${{ runner.temp }}/rootless/debs/*.deb
+            ${{ runner.temp }}/rootless/repo
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: mandarin-tutor-unsigned-ipa-${{ github.run_number }}
+          path: ${{ runner.temp }}/MandarinTutor-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 30
+
+  ui-tests:
+    # New and not yet proven on CI, so a failure here is reported but does not fail the run.
+    # It drives the real app on an iPad simulator in portrait and landscape and keeps screenshots.
+    name: UI tour on an iPad simulator (portrait and landscape)
+    runs-on: macos-15
+    timeout-minutes: 45
+    continue-on-error: true
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run UI tests
+        run: |
+          SIMULATOR_ID="$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          groups = json.load(sys.stdin)["devices"]
+          devices = [d for g in groups.values() for d in g if d.get("isAvailable") and "iPad" in d["name"]]
+          if not devices:
+              raise SystemExit("No available iPad simulator is installed on this runner.")
+          preferred = next((d for d in devices if "iPad Pro (10.5-inch)" in d["name"]), devices[0])
+          print(preferred["udid"])
+          ')"
+          echo "UI testing with iPad simulator $SIMULATOR_ID"
+          xcodebuild test \
+            -project MandarinTutor.xcodeproj \
+            -scheme MandarinTutorUI \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+            -derivedDataPath "$RUNNER_TEMP/UI-DerivedData" \
+            -resultBundlePath "$RUNNER_TEMP/MandarinTutorUI.xcresult" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO
+
+      - name: Export screenshots from the result bundle
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/ui-screenshots"
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/MandarinTutorUI.xcresult" --output-path "$RUNNER_TEMP/ui-screenshots" || true
+          ls "$RUNNER_TEMP/ui-screenshots" | head -50
+
+      - name: Upload UI test results and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mandarin-tutor-ui-tests-${{ github.run_number }}
+          path: |
+            ${{ runner.temp }}/MandarinTutorUI.xcresult
+            ${{ runner.temp }}/ui-screenshots
+          if-no-files-found: ignore
