@@ -100,6 +100,7 @@ final class CloudTests: XCTestCase {
 
     // MARK: requests
 
+    @MainActor
     func testRequestsCarryTheKeyAndEncodeTimestampsSafely() throws {
         let config = CloudConfig.production
         let request = try CloudService.makeRequest(

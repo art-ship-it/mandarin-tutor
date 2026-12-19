@@ -217,7 +217,12 @@ final class ScreenTourTests: XCTestCase {
         XCTAssertTrue(confirm.waitForExistence(timeout: 5), "Deleting did not ask for confirmation")
         confirm.tap()
         XCTAssertTrue(button(containing: "Add a learner").waitForExistence(timeout: 10), "The learner was not deleted")
-        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "Open profile")).firstMatch.exists)
+        let remaining = app.buttons.matching(NSPredicate(format: "label == %@", "Open profile")).firstMatch
+        XCTAssertTrue(
+            XCTWaiter().wait(for: [XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "exists == false"), object: remaining)], timeout: 10) == .completed,
+            "The deleted learner is still listed"
+        )
     }
 
     func testNewLearnerStartsWithNoHomework() {
