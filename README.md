@@ -25,6 +25,7 @@ Screenshots are not available yet. They will be added once they can be captured 
 - **Study time counts real learning only:** answering, speaking, writing and chatting. Having a screen open does not count towards the daily goal.
 - Offline dictionary with about 122,900 entries and 10,985 characters, built from CC-CEDICT and word-frequency data. Search by characters, pinyin or English.
 - Vocabulary with spaced repetition, search and filters, flashcards, recall and multiple-choice review.
+- **Writing sheets:** a customisable, printable A4 handwriting sheet. Choose the characters (due words, recent vocabulary or typed), the grid (田 or 米 or plain), box size, how many faint characters to trace and how many empty boxes to fill, then preview it and **Print** (iPadOS print sheet) or share the PDF. Choices are remembered per learner.
 - Homework from the whole dictionary or from words due for review, marked automatically with explanations, saved per learner, with optional deadlines and reminders.
 - Dictation with spoken prompts.
 - Guided lessons, reading passages and listening practice.
@@ -116,7 +117,7 @@ The cloud part is a free Supabase project (`mandarin-tutor`, region eu-west-2). 
 
 You do not need a Mac or administrator access. GitHub Actions (`.github/workflows/ios.yml`) runs on a hosted macOS runner with Xcode 16.4 for every push:
 
-1. XCTest unit tests on an iPad simulator (80 at the time of writing, covering account isolation, the dictionary and spaced repetition, AI failure handling, and data snapshots).
+1. XCTest unit tests on an iPad simulator (account isolation, optional PINs, the dictionary and spaced repetition, the 13-year course, milestones, cloud client and sync merge rules, speech transcript logic, handwriting sheets, AI failure handling and data snapshots).
 2. An unsigned `arm64` archive and unsigned IPA (uploaded as a workflow artifact; it cannot be installed as it is).
 3. The rootless `.deb` is built from that archive and signed with the real `ldid` on the macOS runner. CI then reads the code signature out of the executable itself and requires the exact entitlements (XML and DER, page hashes sealed), and checks package layout, architecture, metadata, repository indexes and hashes, and that a later build sorts as an update. Apple's `codesign` does not accept `ldid`'s DER form; see [INSTALLATION.md](INSTALLATION.md).
 4. A separate job drives the real app on an iPad simulator in portrait and landscape: it creates a learner, opens the eight study screens, checks PIN locking and wrong-PIN rejection, and exports screenshots as a workflow artifact. It is reported but does not fail the run yet, because it is new.

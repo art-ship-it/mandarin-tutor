@@ -184,11 +184,10 @@ struct CharacterWritingLabView: View {
                         }
 
                         if let worksheetURL {
-                            ShareLink(item: worksheetURL) {
-                                Label("Share, save, or print worksheet", systemImage: "square.and.arrow.up")
-                                    .font(TutorType.caption.weight(.semibold))
-                                    .foregroundStyle(TutorPalette.cinnabar)
+                            VStack(alignment: .leading, spacing: 10) {
+                                WorksheetActions(url: worksheetURL, jobName: "Character practice")
                             }
+                            .font(TutorType.caption.weight(.semibold))
                         }
                         if let errorMessage {
                             Text(errorMessage)

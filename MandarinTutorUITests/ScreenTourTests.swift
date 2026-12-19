@@ -139,7 +139,7 @@ final class ScreenTourTests: XCTestCase {
         createLearner(name: "Mina")
         XCTAssertTrue(app.staticTexts["Welcome,"].waitForExistence(timeout: 15), "The learner's page did not open after saving")
         shot("\(label)-dashboard")
-        for title in ["Dictionary", "Voice", "Say it", "Vocabulary", "Homework", "Progress", "Reading", "Listening", "Course", "Milestones"] {
+        for title in ["Dictionary", "Voice", "Say it", "Vocabulary", "Homework", "Progress", "Reading", "Listening", "Course", "Milestones", "Writing sheets"] {
             visit(title)
         }
     }

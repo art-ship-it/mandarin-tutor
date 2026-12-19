@@ -61,6 +61,7 @@ struct TutorStudyDashboard: View {
                 dashboardButton("Listening", symbol: "headphones") { sheet = .listening }
                 dashboardButton("Course", symbol: "map") { sheet = .course }
                 dashboardButton("Milestones", symbol: "rosette") { sheet = .milestones }
+                dashboardButton("Writing sheets", symbol: "printer") { sheet = .writingSheets }
             }
 
             HStack(spacing: 16) {
@@ -363,6 +364,10 @@ struct TutorStudyDashboard: View {
                     )
                     .presentationDetents([.large])
                     .presentationDragIndicator(.visible)
+                case .writingSheets:
+                    HandwritingSheetView(learning: learning, accountID: account.id, learnerName: account.displayName)
+                        .presentationDetents([.large])
+                        .presentationDragIndicator(.visible)
                 case .milestones:
                     MilestonesView(learning: learning, accountID: account.id)
                         .presentationDetents([.large])
@@ -480,6 +485,7 @@ private enum DashboardSheet: Identifiable {
     case writing
     case course
     case milestones
+    case writingSheets
     case voice(UUID?)
     case lesson(MandarinLesson)
     case conversation(UUID?)
@@ -515,6 +521,8 @@ private enum DashboardSheet: Identifiable {
             return "course"
         case .milestones:
             return "milestones"
+        case .writingSheets:
+            return "writingSheets"
         case .voice(let id):
             return "voice-\(id?.uuidString ?? "new")"
         case .lesson(let lesson):

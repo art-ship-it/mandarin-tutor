@@ -50,10 +50,7 @@ struct VocabularyLibraryView: View {
 
                 if let worksheetURL {
                     Section {
-                        ShareLink(item: worksheetURL) {
-                            Label("Share, save, or print worksheet", systemImage: "square.and.arrow.up")
-                                .foregroundStyle(TutorPalette.cinnabar)
-                        }
+                        WorksheetActions(url: worksheetURL, jobName: "Vocabulary worksheet")
                     }
                 }
 
@@ -1036,11 +1033,10 @@ private struct AIQuizHomeworkView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     if let worksheetURL {
-                        ShareLink(item: worksheetURL) {
-                            Label("Share or print homework worksheet", systemImage: "square.and.arrow.up")
-                                .font(TutorType.caption.weight(.semibold))
-                                .foregroundStyle(TutorPalette.cinnabar)
+                        VStack(alignment: .leading, spacing: 10) {
+                            WorksheetActions(url: worksheetURL, jobName: "Homework worksheet")
                         }
+                        .font(TutorType.caption.weight(.semibold))
                     }
                     if let errorMessage {
                         Text(errorMessage)
@@ -1567,10 +1563,12 @@ private struct DictationHomeworkView: View {
                 }
                 if !words.isEmpty, let worksheetURL {
                     ToolbarItem(placement: .primaryAction) {
-                        ShareLink(item: worksheetURL) {
+                        Menu {
+                            WorksheetActions(url: worksheetURL, jobName: "Dictation worksheet")
+                        } label: {
                             Image(systemName: "square.and.arrow.up")
                         }
-                        .accessibilityLabel("Share dictation worksheet")
+                        .accessibilityLabel("Share or print dictation worksheet")
                     }
                 } else if !words.isEmpty {
                     ToolbarItem(placement: .primaryAction) {
