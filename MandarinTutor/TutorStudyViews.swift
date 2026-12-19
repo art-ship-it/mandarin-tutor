@@ -13,6 +13,8 @@ struct TutorStudyDashboard: View {
     @State private var loadError: String?
     @State private var studySecondsToday = 0
     @State private var newMilestones: [Milestone] = []
+    @EnvironmentObject private var cloud: CloudService
+    @Environment(\.scenePhase) private var scenePhase
 
     private let columns = [GridItem(.adaptive(minimum: 250), spacing: 16)]
 
@@ -45,6 +47,8 @@ struct TutorStudyDashboard: View {
                 }
                 .buttonStyle(.plain)
             }
+
+            CloudNoticeBanner()
 
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {
                 dashboardButton("Dictionary", symbol: "character.magnify") { sheet = .dictionary }
@@ -271,6 +275,10 @@ struct TutorStudyDashboard: View {
         }
         .task(id: account.id) {
             refresh()
+            await autoSync()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await autoSync() } }
         }
         .onChange(of: learning.changeID) { _, _ in
             refreshStudyTime()
@@ -433,6 +441,15 @@ struct TutorStudyDashboard: View {
             loadError = error.localizedDescription
         }
         refreshStudyTime()
+    }
+
+    /// Keeps a learner who switched sync on in step with the cloud. Offline is fine: it tries again later.
+    private func autoSync() async {
+        guard cloud.isSignedIn else { return }
+        let engine = CloudSyncEngine(cloud: cloud, accounts: accounts, learning: learning)
+        guard engine.state(for: account.id).enabled else { return }
+        _ = try? await engine.sync(accountID: account.id)
+        await cloud.flushPendingDeletes()
     }
 
     private func refreshStudyTime() {

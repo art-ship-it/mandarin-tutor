@@ -220,6 +220,20 @@ struct AISettingsView: View {
                     }
                 }
 
+                Section("Cloud, administration and about") {
+                    NavigationLink {
+                        CloudSettingsView(accounts: accounts, learning: learning, accountID: accountID)
+                    } label: {
+                        Label("Cloud sync, updates and administrator", systemImage: "icloud")
+                    }
+                    .accessibilityIdentifier("settings.cloud")
+                    NavigationLink {
+                        AboutView()
+                    } label: {
+                        Label("About, credits and licences", systemImage: "info.circle")
+                    }
+                }
+
                 Section("Study reminders") {
                     Toggle("Enable local reminders", isOn: $remindersEnabled)
                     DatePicker("Daily reminder time", selection: $reminderTime, displayedComponents: .hourAndMinute)

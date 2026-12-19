@@ -119,6 +119,17 @@ struct ExportedCharacterPractice: Codable {
     var score: Double? = nil
 }
 
+/// Records received from the cloud, sorted by kind.
+struct CloudRecordBatch {
+    var vocabulary: [ExportedVocabularyItem] = []
+    var studyDays: [ExportedStudyDay] = []
+    var attempts: [ExportedStudyAttempt] = []
+    var homework: [ExportedHomeworkAssignment] = []
+    var practices: [ExportedCharacterPractice] = []
+    var conversations: [ExportedConversation] = []
+    var memories: [ExportedTutorMemory] = []
+}
+
 struct AccountBackupImportSummary {
     let conversations: Int
     let vocabulary: Int
@@ -740,7 +751,7 @@ final class AccountRepository: ObservableObject {
                 object.score = item.score
                 object.occurredAt = item.occurredAt
                 object.account = account
-                object.vocabularyItem = item.vocabularyItemID.flatMap { vocabularyByID[$0] }
+                object.vocabularyItem = item.vocabularyItemID.flatMap { vocabularyByID[$0] ?? existingVocabularyItem(id: $0, account: account) }
             }
 
             for item in backup.characterPractices {
@@ -895,6 +906,131 @@ final class AccountRepository: ObservableObject {
 
     private static func uniqueIDs(_ ids: [UUID]) -> Bool {
         Set(ids).count == ids.count
+    }
+
+    private func existingVocabularyItem(id: UUID, account: Account) -> VocabularyItem? {
+        let request = NSFetchRequest<VocabularyItem>(entityName: "VocabularyItem")
+        request.fetchLimit = 1
+        request.predicate = NSPredicate(format: "id == %@ AND account == %@", id as NSUUID, account)
+        return try? context.fetch(request).first
+    }
+
+    /// Merges records received from the cloud into one learner without ever changing local ids
+    /// and without replacing newer local progress with older cloud copies.
+    func mergeCloudRecords(_ batch: CloudRecordBatch, profile: ExportedLearnerProfile, into accountID: UUID) throws {
+        guard let account = try findAccount(accountID) else { throw AccountError.accountNotFound }
+        try context.save()
+        do {
+            try mergeVocabulary(batch.vocabulary, account: account)
+            try mergeStudyDays(batch.studyDays, account: account)
+            try context.save()
+        } catch {
+            context.rollback()
+            throw error
+        }
+
+        var homework: [ExportedHomeworkAssignment] = []
+        for item in batch.homework {
+            let request = NSFetchRequest<HomeworkAssignment>(entityName: "HomeworkAssignment")
+            request.fetchLimit = 1
+            request.predicate = NSPredicate(format: "id == %@ AND account == %@", item.id as NSUUID, account)
+            if let local = try context.fetch(request).first {
+                if local.completedAt == nil && item.completedAt != nil { homework.append(item) }
+            } else {
+                homework.append(item)
+            }
+        }
+        let rest = AccountDataExport(
+            schemaVersion: 2,
+            exportedAt: Date(),
+            profile: profile,
+            conversations: batch.conversations,
+            vocabulary: [],
+            homework: homework,
+            studyAttempts: batch.attempts,
+            characterPractices: batch.practices,
+            studyDays: nil,
+            memories: batch.memories
+        )
+        guard !(rest.conversations.isEmpty && homework.isEmpty && rest.studyAttempts.isEmpty
+                && rest.characterPractices.isEmpty && (rest.memories ?? []).isEmpty) else { return }
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        try importBackup(try encoder.encode(rest), into: accountID)
+    }
+
+    private static func changeDate(_ item: ExportedVocabularyItem) -> Date {
+        max(item.createdAt, item.lastReviewedAt ?? item.createdAt)
+    }
+
+    private func mergeVocabulary(_ items: [ExportedVocabularyItem], account: Account) throws {
+        for item in items {
+            // Cloud data is checked like an imported backup before it is trusted.
+            guard VocabularyStatus(rawValue: item.status) != nil,
+                  !item.simplified.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  item.simplified.count <= 100, item.pinyin.count <= 200, item.meaning.count <= 2_000,
+                  item.reviewCount >= 0, item.correctStreak >= 0
+            else { continue }
+            let byID = existingVocabularyItem(id: item.id, account: account)
+            let target: VocabularyItem
+            if let byID {
+                target = byID
+            } else {
+                let request = NSFetchRequest<VocabularyItem>(entityName: "VocabularyItem")
+                request.fetchLimit = 1
+                request.predicate = NSPredicate(format: "simplified ==[cd] %@ AND account == %@", item.simplified, account)
+                if let sameWord = try context.fetch(request).first {
+                    target = sameWord
+                } else {
+                    let created = VocabularyItem(context: context)
+                    created.id = item.id
+                    created.createdAt = item.createdAt
+                    created.account = account
+                    target = created
+                    apply(item, to: target)
+                    continue
+                }
+            }
+            let localChange = max(target.createdAt, target.lastReviewedAt ?? target.createdAt)
+            if Self.changeDate(item) > localChange { apply(item, to: target) }
+        }
+    }
+
+    private func apply(_ item: ExportedVocabularyItem, to object: VocabularyItem) {
+        object.simplified = item.simplified
+        object.traditional = item.traditional ?? ""
+        object.pinyin = item.pinyin
+        object.meaning = item.meaning
+        object.partOfSpeech = item.partOfSpeech ?? ""
+        object.topic = item.topic ?? ""
+        object.exampleSentence = item.exampleSentence
+        object.exampleTranslation = item.exampleTranslation
+        object.notes = item.notes
+        object.status = item.status
+        object.nextReviewAt = item.nextReviewAt
+        object.lastReviewedAt = item.lastReviewedAt
+        object.reviewCount = item.reviewCount
+        object.correctStreak = item.correctStreak
+    }
+
+    /// One row per calendar day: when two devices recorded the same day, the larger total wins.
+    private func mergeStudyDays(_ days: [ExportedStudyDay], account: Account) throws {
+        let calendar = Calendar.current
+        for item in days {
+            let day = calendar.startOfDay(for: item.day)
+            let request = NSFetchRequest<StudyDay>(entityName: "StudyDay")
+            request.predicate = NSPredicate(format: "account == %@ AND day == %@", account, day as NSDate)
+            let local = try context.fetch(request)
+            if let first = local.first {
+                first.seconds = max(first.seconds, item.seconds)
+            } else {
+                let created = StudyDay(context: context)
+                created.id = item.id
+                created.day = day
+                created.seconds = item.seconds
+                created.account = account
+            }
+        }
     }
 
     private func findAccount(_ accountID: UUID) throws -> Account? {

@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct AccountHomeView: View {
+    @EnvironmentObject private var cloud: CloudService
     /// Coming back after longer than this asks for the PIN again.
     static let backgroundLockDelay: TimeInterval = 5 * 60
 
@@ -86,10 +87,13 @@ struct AccountHomeView: View {
                     guard let accountToDelete else { return }
                     let accountID = accountToDelete.id
                     do {
+                        let hadCloudCopy = LearnerLocalStore()
+                            .load(CloudSyncState.self, CloudSyncEngine.stateName, for: accountID)?.enabled == true
                         sessions.activate(accountID: nil)
                         try LearnerDataEraser.eraseDeviceData(for: accountID)
                         try accounts.deleteAccount(accountID)
                         self.accountToDelete = nil
+                        if hadCloudCopy { Task { await cloud.deleteProfileWhenPossible(accountID) } }
                     } catch {
                         accountsError = error.localizedDescription
                     }

@@ -32,7 +32,7 @@ protocol OpenRouterCredentialStorage {
     func delete(service: String, accountID: UUID) throws
 }
 
-private struct KeychainCredentialStorage: OpenRouterCredentialStorage {
+struct KeychainCredentialStorage: OpenRouterCredentialStorage {
     func save(_ data: Data, service: String, accountID: UUID) throws {
         let query = keychainQuery(service: service, accountID: accountID)
         let attributes: [String: Any] = [
@@ -111,8 +111,8 @@ struct OpenRouterKeyStore {
 }
 
 struct OpenRouterTutor: TutorAIProvider {
-    private let endpoint = "https://openrouter.ai/api/v1/chat/completions"
-    private let keyEndpoint = "https://openrouter.ai/api/v1/key"
+    private var endpoint: String { AIEndpoints.chatCompletions }
+    private var keyEndpoint: String { AIEndpoints.key }
     private let urlSession: URLSession
 
     var id: AIProviderID { .openRouter }
@@ -291,7 +291,7 @@ struct OpenRouterAvailableModel: Decodable, Identifiable {
 }
 
 struct OpenRouterModelCatalog {
-    private let endpoint = "https://openrouter.ai/api/v1/models"
+    private var endpoint: String { AIEndpoints.models }
     private let urlSession: URLSession
 
     init(urlSession: URLSession = .shared) {

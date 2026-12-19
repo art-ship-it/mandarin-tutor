@@ -25,6 +25,7 @@ enum AppLaunch {
 struct MandarinTutorApp: App {
     private let launch: AppLaunch
     @StateObject private var sessions = AccountSessionCoordinator()
+    @StateObject private var cloud = CloudService()
 
     init() {
         launch = AppLaunch.start()
@@ -38,6 +39,13 @@ struct MandarinTutorApp: App {
                     AccountHomeView(accounts: accounts, sessions: sessions)
                 case .failed(let message):
                     StoreUnavailableView(message: message)
+                }
+            }
+            .environmentObject(cloud)
+            .task {
+                if !CommandLine.arguments.contains("-uiTesting") {
+                    await cloud.refreshPlatformSettings()
+                    await cloud.refreshAdminStatus()
                 }
             }
             .preferredColorScheme(.light)
