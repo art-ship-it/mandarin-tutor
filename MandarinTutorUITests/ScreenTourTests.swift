@@ -190,8 +190,13 @@ final class ScreenTourTests: XCTestCase {
         nameField.typeText("Open" + "\n")
         let toggle = app.switches["profile.usesPIN"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 5), "No switch to turn the PIN off")
-        toggle.tap()
-        XCTAssertFalse(app.buttons["keypad.1"].exists, "The keypad should disappear when the PIN is off")
+        // Tap the switch itself (right-hand end of the row), not the middle of the label.
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        XCTAssertTrue(
+            XCTWaiter().wait(for: [XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "exists == false"), object: app.buttons["keypad.1"])], timeout: 5) == .completed,
+            "The keypad should disappear when the PIN is off"
+        )
         app.buttons["Save"].tap()
         XCTAssertTrue(app.staticTexts["Welcome,"].waitForExistence(timeout: 15), "A profile without a PIN did not open")
 
@@ -205,11 +210,8 @@ final class ScreenTourTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Welcome,"].waitForExistence(timeout: 10))
 
         // Delete it: the profile list asks first, then removes the learner.
-        let lock2 = button(containing: "Lock Open")
-        XCTAssertTrue(lock2.waitForExistence(timeout: 5))
-        lock2.tap()
         let delete = app.buttons["Delete"].firstMatch
-        XCTAssertTrue(delete.waitForExistence(timeout: 5), "The profile list has no Delete button")
+        XCTAssertTrue(scrollTo(delete), "The profile list has no Delete button for the open learner")
         delete.tap()
         let confirm = app.alerts.buttons["Delete profile and its data"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 5), "Deleting did not ask for confirmation")
